@@ -1,0 +1,271 @@
+//! A core that answers what a test wants. It speaks the real protocol on a real socket.
+#![allow(dead_code)]
+use kermanich_model::{Action, Answer, Id, PlanLine, State, Value, definition::Loss};
+use kermanich_proto::{
+    Fault,
+    client::*,
+    node::SessionEvent,
+    wire::{self, Early},
+};
+use sha2::{Digest, Sha256};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex, atomic::*},
+    time::Duration,
+};
+use tokio::{net::UnixListener, sync::mpsc};
+
+#[derive(Default)]
+pub struct Core {
+    pub objects: Mutex<Vec<Brief>>,
+    /// Who did what, as `As` said it.
+    pub done: Mutex<Vec<String>>,
+    pub plan_hash: Mutex<String>,
+    pub terminals: AtomicUsize,
+    pub typed: Mutex<Vec<u8>>,
+    pub sizes: Mutex<Vec<(u16, u16)>>,
+    pub repository: Mutex<PathBuf>,
+    /// Goes into plans, as if the installation had changed.
+    pub salt: AtomicUsize,
+    pub plan_lines: AtomicUsize,
+}
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git").arg("-C").arg(dir).args(args).output().expect("git");
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim_end().to_owned()
+}
+pub fn brief(i: u64, ns: &str, kind: &str, name: String) -> Brief {
+    Brief {
+        id: Id::from_parts(1, i.into()),
+        namespace: ns.into(),
+        kind: kind.into(),
+        name,
+        state: State::Wanted,
+        ready: Answer::Yes,
+        reason: "Ready".into(),
+        text: String::new(),
+        since: 1,
+        owner: None,
+        children: vec![],
+        uses: vec![],
+        target: None,
+        commit: "c".repeat(40),
+        version: "v".repeat(16),
+        copies: (kind == "Service").then_some((3, 3)),
+        restarts: 0,
+        created: 1,
+        waits: false,
+    }
+}
+fn done(t: &str) -> Result<Reply, Fault> {
+    Ok(Reply::Done(t.into()))
+}
+impl Core {
+    pub fn start(self: &Arc<Core>, socket: &Path) -> tokio::task::JoinHandle<()> {
+        let _ = std::fs::remove_file(socket);
+        let l = UnixListener::bind(socket).unwrap();
+        let me = self.clone();
+        tokio::spawn(async move {
+            let f = move |_, q: Request, e, more| {
+                let me = me.clone();
+                async move { me.answer(q, e, more).await }
+            };
+            let _ = wire::serve_talk::<Request, Input, Reply, _, _>(l, f).await;
+        })
+    }
+    fn operation(&self) -> Operation {
+        Operation {
+            id: "op-1".into(),
+            object: "Volume/uploads".into(),
+            step: "delete".into(),
+            plan_hash: self.plan_hash.lock().unwrap().clone(),
+            loses: vec!["all 3 files of the volume uploads, 12 MiB".into()],
+            state: "Waits".into(),
+            question: String::new(),
+            answers: vec![],
+        }
+    }
+    async fn answer(
+        &self,
+        q: Request,
+        early: Early<Reply>,
+        mut more: mpsc::Receiver<Input>,
+    ) -> Result<Reply, Fault> {
+        let (who, q) = match q {
+            Request::As { person, request } => (person, *request),
+            q => (String::new(), q),
+        };
+        let note = |t: &str| self.done.lock().unwrap().push(format!("{who}: {t}"));
+        match q {
+            Request::Watch => {
+                let mut last: Vec<Brief> = vec![];
+                let mut first = true;
+                loop {
+                    let all = self.objects.lock().unwrap().clone();
+                    let new: Vec<Brief> = if first {
+                        all.clone()
+                    } else {
+                        all.iter().zip(&last).filter(|(a, b)| a != b).map(|x| x.0.clone()).collect()
+                    };
+                    if first || !new.is_empty() {
+                        let parts: Vec<_> = if new.is_empty() {
+                            vec![vec![]]
+                        } else {
+                            new.chunks(500).map(<[_]>::to_vec).collect()
+                        };
+                        for (i, p) in parts.iter().enumerate() {
+                            let c = Changes {
+                                revision: 1,
+                                restart: first && i == 0,
+                                more: i + 1 < parts.len(),
+                                objects: p.clone(),
+                                gone: vec![],
+                            };
+                            if !early.send(Reply::Changes(c)).await {
+                                return done("");
+                            }
+                        }
+                    }
+                    (last, first) = (all, false);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+            Request::Status => {
+                let n = self.objects.lock().unwrap().len() as i64;
+                let count = Value::map([
+                    ("total", Value::Int(n)),
+                    ("ready", Value::Int(n)),
+                    ("detached", Value::Int(0)),
+                ]);
+                let none = || Value::List(vec![]);
+                Ok(Reply::Status(Value::map([
+                    ("installation", Value::text("test")),
+                    ("settled", true.into()),
+                    ("revision", Value::Int(7)),
+                    ("objects", count),
+                    ("waits", none()),
+                    ("problems", none()),
+                    ("sources", none()),
+                    ("nodes", none()),
+                    ("notes", none()),
+                ])))
+            }
+            Request::Operation { .. } => Ok(Reply::Operation(self.operation())),
+            Request::Allow { id, plan_hash } => {
+                if plan_hash != *self.plan_hash.lock().unwrap() {
+                    return Err(Fault::new("Outdated", "the plan has changed"));
+                }
+                note(&format!("allow {id}"));
+                done("permitted")
+            }
+            Request::SetSecret { name, keys, .. } => {
+                note(&format!("secret {name} {}", keys.iter().map(|k| k.0.as_str()).collect::<String>()));
+                done("stored")
+            }
+            Request::Sync { .. } => {
+                note("sync");
+                done("looked")
+            }
+            Request::Logs { .. } => {
+                let odd = b"<img src=x onerror=alert(1)>\x1b]0;title\x07\x1b[2J\xff\xe2\x80\xae\n".to_vec();
+                let _ = early
+                    .send(Reply::Session(SessionEvent::Output { error: false, bytes: odd, at: 5 }))
+                    .await;
+                Ok(Reply::Session(SessionEvent::Ended { exit_code: Some(3), why: "</script>".into() }))
+            }
+            Request::Exec { terminal, .. } => {
+                struct Open<'a>(&'a AtomicUsize);
+                impl Drop for Open<'_> {
+                    fn drop(&mut self) {
+                        self.0.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+                note("exec");
+                self.sizes.lock().unwrap().extend(terminal.map(|s| (s.rows, s.cols)));
+                self.terminals.fetch_add(1, Ordering::SeqCst);
+                let _open = Open(&self.terminals);
+                while let Some(i) = more.recv().await {
+                    match i {
+                        Input::Bytes(b) if b == b"flood" => {
+                            for _ in 0..100_000 {
+                                let o =
+                                    SessionEvent::Output { error: false, bytes: vec![b'x'; 32 << 10], at: 0 };
+                                if !early.send(Reply::Session(o)).await {
+                                    return done("");
+                                }
+                                self.typed.lock().unwrap().push(b'.');
+                            }
+                        }
+                        Input::Bytes(bytes) => {
+                            self.typed.lock().unwrap().extend(&bytes);
+                            let _ = early
+                                .send(Reply::Session(SessionEvent::Output { error: false, bytes, at: 0 }))
+                                .await;
+                        }
+                        Input::Size(s) => self.sizes.lock().unwrap().push((s.rows, s.cols)),
+                        Input::End => break,
+                    }
+                }
+                Ok(Reply::Session(SessionEvent::Ended { exit_code: Some(0), why: String::new() }))
+            }
+            Request::Source { repository, folder, .. } => {
+                let dir = self.repository.lock().unwrap().clone();
+                let commit = git(&dir, &["rev-parse", "main"]);
+                let names = git(&dir, &["ls-tree", "-r", "--name-only", "main"]);
+                let target = |f: &str, i: &str| SourceTarget {
+                    folder: f.into(),
+                    installation: i.into(),
+                    namespace: "/shop".into(),
+                    packages: vec![("packages/shop".into(), None)],
+                };
+                let near = |n: &&str| n.starts_with(&format!("{folder}/")) || n.starts_with("packages/shop/");
+                let read = |n: &str| {
+                    (n.to_owned(), (git(&dir, &["show", &format!("main:{n}")]) + "\n").into_bytes())
+                };
+                Ok(Reply::Source(Box::new(Source {
+                    repository,
+                    branch: "main".into(),
+                    commit,
+                    files: names.lines().filter(near).map(read).collect(),
+                    targets: vec![target("targets/dev", "test"), target("targets/prod", "other")],
+                    folder,
+                })))
+            }
+            Request::Plan { mut files, target } => {
+                files.sort();
+                let mut h = Sha256::new();
+                for (n, b) in &files {
+                    if let Err(e) = kermanich_file::parse(n, b) {
+                        return Err(Fault::new("Broken", e.to_string()));
+                    }
+                    h.update(n);
+                    h.update(b);
+                }
+                h.update(self.salt.load(Ordering::SeqCst).to_le_bytes());
+                let hash = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+                let n = self.plan_lines.load(Ordering::SeqCst);
+                let line = |i: usize| {
+                    let action = [Action::Change, Action::Create, Action::Restart, Action::Delete][i % 4];
+                    let mut l = PlanLine::new(format!("Service/worker-{}", i / 3), action);
+                    l.path = if action == Action::Change { "spec.copies".into() } else { String::new() };
+                    (l.before, l.after) = (Value::Int(2), Value::Int(3));
+                    if i % 97 == 3 {
+                        l.loss = Loss::Named("the volume of this copy".into());
+                    }
+                    l
+                };
+                Ok(Reply::Plan(Plan {
+                    hash,
+                    target,
+                    lines: (0..n).map(line).collect(),
+                    waits_for: vec![],
+                    notes: vec![],
+                }))
+            }
+            Request::Usage { .. } => Ok(Reply::Usage(Usage::default())),
+            Request::Activity { .. } | Request::History { .. } => Ok(Reply::History(vec![])),
+            _ => Err(Fault::new("NotFound", "the test core does not do this")),
+        }
+    }
+}

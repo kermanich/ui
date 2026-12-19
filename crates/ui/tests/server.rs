@@ -1,0 +1,485 @@
+//! The console over real sockets, with a core made for the test and real Git repositories.
+mod fake;
+use fake::{Core, brief, git};
+use futures_util::{SinkExt, StreamExt};
+use kermanich_ui::{Console, config, web};
+use serde_json::{Value as Json, json};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::*},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+use tokio_tungstenite::{
+    WebSocketStream, client_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
+
+struct World {
+    core: Arc<Core>,
+    console: Arc<Console>,
+    port: u16,
+    dir: PathBuf,
+    serving: tokio::task::JoinHandle<()>,
+}
+async fn world(name: &str, more: &str) -> World {
+    let dir = std::env::temp_dir().join(format!("kerm-ui-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let core = Arc::new(Core::default());
+    *core.plan_hash.lock().unwrap() = "h1".into();
+    core.objects.lock().unwrap().push(brief(1, "/shop", "Service", "<b>shop</b>".into()));
+    let serving = core.start(&dir.join("client.sock"));
+    let c = config::read("ui.yaml", more.replace("DIR", &dir.to_string_lossy()).as_bytes()).unwrap();
+    let console = Console::new(c, dir.join("client.sock"), dir.join("data"));
+    tokio::spawn(console.live.clone().run());
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(web::serve(console.clone(), l));
+    World { core, console, port, dir, serving }
+}
+impl World {
+    async fn raw(&self, request: &str, body: &[u8]) -> (u16, String, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
+        // The server may refuse before it has read everything.
+        let _ = s.write_all(request.replace('\n', "\r\n").as_bytes()).await;
+        let _ = s.write_all(body).await;
+        let mut b = vec![];
+        let _ = tokio::time::timeout(Duration::from_secs(10), s.read_to_end(&mut b)).await;
+        let t = String::from_utf8_lossy(&b).into_owned();
+        let (head, body) = t.split_once("\r\n\r\n").unwrap_or((&t, ""));
+        let code = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+        (code, head.to_lowercase(), body.to_owned())
+    }
+    async fn post(&self, what: &str, token: &str, extra: &str, body: &str) -> (u16, Json) {
+        let p = self.port;
+        let h = format!(
+            "POST /api/{what} HTTP/1.1\nHost: 127.0.0.1:{p}\nOrigin: http://127.0.0.1:{p}\nContent-Type: application/json\n\
+             Authorization: Bearer {token}\nConnection: close\nContent-Length: {}\n{extra}\n",
+            body.len()
+        );
+        let (code, _, body) = self.raw(&h, body.as_bytes()).await;
+        (code, serde_json::from_str(&body).unwrap_or_default())
+    }
+    async fn ask(&self, what: &str, token: &str, j: Json) -> (u16, Json) {
+        self.post(what, token, "", &j.to_string()).await
+    }
+    async fn sign_in(&self, who: &str) -> String {
+        let (code, j) = self.ask("login", "", json!({"code": self.console.sessions.code(who)})).await;
+        assert_eq!((code, j["person"].as_str()), (200, Some(who)));
+        j["token"].as_str().unwrap().to_owned()
+    }
+    async fn socket(&self, what: &str, origin: &str) -> Result<WebSocketStream<TcpStream>, u16> {
+        let mut r = format!("ws://127.0.0.1:{}/ws/{what}", self.port).into_client_request().unwrap();
+        if !origin.is_empty() {
+            r.headers_mut().insert("origin", origin.parse().unwrap());
+        }
+        let s = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
+        match client_async(r, s).await {
+            Ok((s, _)) => Ok(s),
+            Err(tokio_tungstenite::tungstenite::Error::Http(r)) => Err(r.status().as_u16()),
+            Err(e) => panic!("{e}"),
+        }
+    }
+    async fn open(&self, what: &str, first: Json) -> WebSocketStream<TcpStream> {
+        let mut s = self.socket(what, &format!("http://127.0.0.1:{}", self.port)).await.unwrap();
+        s.send(Message::Text(first.to_string().into())).await.unwrap();
+        s
+    }
+}
+async fn until(what: &str, f: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("never: {what}");
+}
+async fn text(s: &mut WebSocketStream<TcpStream>) -> Json {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), s.next()).await.expect("no message") {
+            Some(Ok(Message::Text(t))) => return serde_json::from_str(&t).unwrap(),
+            Some(Ok(Message::Close(c))) => return json!({"closed": c.map(|c| u16::from(c.code))}),
+            Some(Ok(_)) => {}
+            _ => return json!({"closed": 0}),
+        }
+    }
+}
+
+#[tokio::test]
+async fn who_is_kept_out() {
+    let w = world("doors", "names: [ui.example.com]").await;
+    let token = w.sign_in("alice").await;
+    let p = w.port;
+    let get = |host: &str| format!("GET / HTTP/1.1\nHost: {host}\nConnection: close\n\n");
+    // A name that somebody else let point to 127.0.0.1.
+    for host in [
+        "evil.example",
+        &format!("evil.example:{p}"),
+        "",
+        "127.0.0.1.evil.example",
+        "localhost.",
+        "localhost:x",
+    ] {
+        assert_eq!(w.raw(&get(host), b"").await.0, 403, "{host:?}");
+    }
+    for host in
+        [format!("127.0.0.1:{p}"), format!("localhost:{p}"), "[::1]:80".into(), "ui.example.com".into()]
+    {
+        let (code, head, body) = w.raw(&get(&host), b"").await;
+        assert_eq!(code, 200, "{host}");
+        let nonce = head.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+        assert!(body.to_lowercase().contains(nonce) && !body.contains("@NONCE@"));
+        assert!(head.contains("script-src 'self';") && head.contains("frame-ancestors 'none'"));
+        assert!(head.contains("x-frame-options: deny") && !head.contains("access-control-allow"));
+    }
+    let post = |origin: &str, more: &str| {
+        format!(
+            "POST /api/sync HTTP/1.1\nHost: 127.0.0.1:{p}\n{origin}Content-Type: application/json\n{more}\
+             Authorization: Bearer {token}\nConnection: close\nContent-Length: 2\n\n"
+        )
+    };
+    let ours = format!("Origin: http://127.0.0.1:{p}\n");
+    assert_eq!(w.raw(&post(&ours, ""), b"{}").await.0, 200);
+    // Another page, another program on another port of this machine, a sandboxed frame, none at all.
+    for o in ["Origin: http://evil.example\n", "Origin: http://127.0.0.1:1\n", "Origin: null\n", ""] {
+        assert_eq!(w.raw(&post(o, ""), b"{}").await.0, 403, "{o:?}");
+    }
+    assert_eq!(w.raw(&post(&ours, "Sec-Fetch-Site: same-site\n"), b"{}").await.0, 403);
+    let form = post(&ours, "").replace("application/json", "text/plain");
+    assert_eq!(w.raw(&form, b"{}").await.0, 415);
+    // WebSockets know no same-origin policy: the server has to look.
+    for o in ["http://evil.example", "", "http://127.0.0.1:1"] {
+        assert_eq!(w.socket("terminal", o).await.err(), Some(403), "{o:?}");
+    }
+    // Without a session.
+    for token in ["", "x", &token[1..]] {
+        assert_eq!(w.ask("session", token, json!({})).await.0, 401);
+        let mut s = w.open("terminal", json!({"token": token, "command": ["sh"]})).await;
+        assert_eq!(text(&mut s).await["closed"], 4001);
+    }
+    assert_eq!(w.ask("login", "", json!({"code": "guess"})).await.0, 401);
+    assert_eq!(*w.core.done.lock().unwrap(), ["alice: sync"]);
+
+    // Too much of anything.
+    assert_eq!(w.post("sync", &token, "", &format!("{{\"a\":\"{}\"}}", "x".repeat(200 << 10))).await.0, 413);
+    assert_eq!(w.post("sync", &token, "", "{").await.0, 400);
+    let long = format!("X: {}\n", "x".repeat(400 << 10));
+    assert!(w.post("sync", &token, &long, "{}").await.0 != 200);
+    let mut s = w.open("live", json!({"token": token})).await;
+    let _ = s.send(Message::Text("x".repeat(300 << 10).into())).await;
+    while !text(&mut s).await["closed"].is_number() {}
+    for path in ["/../Cargo.toml", "/js/../../src/main.rs", "/js/%2e%2e/x", "/vendor/", "/api/session"] {
+        let r = format!("GET {path} HTTP/1.1\nHost: localhost\nConnection: close\n\n");
+        assert!([404, 405].contains(&w.raw(&r, b"").await.0), "{path}");
+    }
+    // Signed out means now, also for what is open.
+    let mut s = w.open("terminal", json!({"token": token, "command": ["sh"], "rows": 24, "cols": 80})).await;
+    until("a terminal", || w.core.terminals.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(w.ask("logout", &token, json!({})).await.0, 200);
+    assert_eq!(text(&mut s).await["closed"], 4001);
+    until("no terminal", || w.core.terminals.load(Ordering::SeqCst) == 0).await;
+    assert_eq!(w.ask("session", &token, json!({})).await.0, 401);
+}
+
+#[tokio::test]
+async fn a_loss_needs_the_name_and_the_plan_that_was_shown() {
+    let w = world("loss", "").await;
+    let token = w.sign_in("alice").await;
+    let allow = |hash: &str, typed: &str| json!({"id": "op-1", "planHash": hash, "typed": typed});
+    let (code, j) = w.ask("allow", &token, allow("h1", "Volume/other")).await;
+    assert_eq!((code, j["code"].as_str()), (422, Some("NotConfirmed")));
+    let (code, j) = w.ask("allow", &token, allow("h0", "Volume/uploads")).await;
+    assert_eq!((code, j["code"].as_str()), (409, Some("Outdated")));
+    assert!(w.core.done.lock().unwrap().is_empty());
+    assert_eq!(w.ask("allow", &token, allow("h1", "Volume/uploads")).await.0, 200);
+    assert_eq!(*w.core.done.lock().unwrap(), ["alice: allow op-1"]);
+    // A secret goes in and does not come back.
+    let q = json!({"ns": "/shop", "label": "Secret/key", "keys": {"value": "hunter2-hunter2"}});
+    let (code, j) = w.ask("secret", &token, q).await;
+    assert!(code == 200 && !j.to_string().contains("hunter2"));
+}
+
+#[tokio::test]
+async fn logs_and_names_arrive_as_text_in_json() {
+    let w = world("logs", "").await;
+    let token = w.sign_in("alice").await;
+    let mut s = w.open("logs", json!({"token": token, "ns": "/shop", "label": "Service/shop"})).await;
+    let j = text(&mut s).await;
+    let t = j["lines"][0][2].as_str().unwrap();
+    assert!(t.starts_with("<img src=x onerror=alert(1)>\u{1b}]0;") && t.contains('\u{fffd}'));
+    assert_eq!(text(&mut s).await["end"], json!({"code": 3, "why": "</script>", "fix": ""}));
+    let mut s = w.open("live", json!({"token": token})).await;
+    loop {
+        let j = text(&mut s).await;
+        if j["t"] == "objects" {
+            assert_eq!(j["objects"][0]["name"], "<b>shop</b>");
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn pictures_stay_when_the_core_goes() {
+    let w = world("away", "").await;
+    let token = w.sign_in("alice").await;
+    let mut s = w.open("live", json!({"token": token})).await;
+    while text(&mut s).await["t"] != "objects" {}
+    w.serving.abort();
+    let _ = std::fs::remove_file(w.dir.join("client.sock"));
+    w.core.objects.lock().unwrap()[0].restarts = 9;
+    // Open questions end only when the core's program ends, so this one is told to go away.
+    let again = w.console.live.clone();
+    let mut late = w.open("live", json!({"token": token})).await;
+    let j = text(&mut late).await;
+    assert_eq!((j["t"].as_str(), j["known"].as_bool()), (Some("core"), Some(true)));
+    assert!(again.ask(&kermanich_proto::client::Request::Status).await.is_err());
+    let (code, j) = w.ask("usage", &token, json!({})).await;
+    assert_eq!((code, j["code"].as_str()), (503, Some("Unreachable")));
+}
+
+#[tokio::test]
+async fn a_terminal_ends_with_its_browser_and_waits_for_a_slow_one() {
+    let w = world("terminal", "").await;
+    let token = w.sign_in("bob").await;
+    let first = json!({"token": token, "ns": "/shop", "label": "Service/shop", "command": ["sh"], "rows": 30, "cols": 100});
+    let open = || w.core.terminals.load(Ordering::SeqCst);
+    let mut s = w.open("terminal", first.clone()).await;
+    s.send(Message::Binary(b"ls\r".to_vec().into())).await.unwrap();
+    loop {
+        match s.next().await.unwrap().unwrap() {
+            Message::Binary(b) => break assert_eq!(b.as_ref(), b"ls\r"),
+            m => assert!(m.is_ping()),
+        }
+    }
+    s.send(Message::Text(json!({"rows": 50, "cols": 120}).to_string().into())).await.unwrap();
+    s.send(Message::Text(json!({"rows": 70000, "cols": -1}).to_string().into())).await.unwrap();
+    until("the new size", || w.core.sizes.lock().unwrap().len() == 2).await;
+    assert_eq!(*w.core.sizes.lock().unwrap(), [(30, 100), (50, 120)]);
+    assert_eq!(open(), 1);
+    // Without a goodbye, as when a laptop is shut or a tab crashes.
+    drop(s);
+    until("the end of the command", || open() == 0).await;
+    assert_eq!(*w.core.done.lock().unwrap(), ["bob: exec"]);
+
+    // A browser that confirms nothing gets no more than the window.
+    let mut s = w.open("terminal", first).await;
+    s.send(Message::Binary(b"flood".to_vec().into())).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let sent = || w.core.typed.lock().unwrap().iter().filter(|b| **b == b'.').count();
+    let before = sent();
+    assert!(before < 200, "{before} parts of 32 KiB");
+    let mut got = 0;
+    while got < 1 << 20 {
+        got += s.next().await.unwrap().unwrap().into_data().len();
+    }
+    s.send(Message::Text(json!({"took": got}).to_string().into())).await.unwrap();
+    // Confirmed, so as much comes again, and then no more.
+    while got < 2 << 20 {
+        got += s.next().await.unwrap().unwrap().into_data().len();
+    }
+    let quiet = async {
+        while got < 3 << 20 {
+            got += s.next().await.unwrap().unwrap().into_data().len();
+        }
+    };
+    assert!(tokio::time::timeout(Duration::from_millis(500), quiet).await.is_err());
+    drop(s);
+    until("the end of the flood", || open() == 0).await;
+}
+
+// ---- commits ----
+
+const PACKAGE: &str = "# The shop itself.\nkind: Service\nname: shop\nspec:\n  copies: 3   # enough for a Monday\n  pod:\n    containers:\n      main:\n        image: x/shop@sha256:1\n";
+async fn repository(name: &str, direct: bool) -> (World, String, String) {
+    let w = world(
+        name,
+        &format!(
+            "people: {{alice: {{name: Alice A, email: alice@example.com}}}}\n\
+             commits:\n  - {{repository: \"file://DIR/shop.git\", folders: [targets, packages], direct: {direct}}}\n"
+        ),
+    )
+    .await;
+    let (bare, work) = (w.dir.join("shop.git"), w.dir.join("work"));
+    git(&w.dir, &["init", "-q", "--bare", "-b", "main", "shop.git"]);
+    git(&w.dir, &["init", "-q", "-b", "main", "work"]);
+    for (k, v) in [("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false")] {
+        git(&work, &["config", k, v]);
+    }
+    for d in ["targets/dev", "targets/prod", "packages/shop"] {
+        std::fs::create_dir_all(work.join(d)).unwrap();
+    }
+    std::fs::write(work.join("packages/shop/shop.yaml"), PACKAGE).unwrap();
+    std::fs::write(work.join("targets/dev/target.yaml"), "kind: Target\nname: dev\n").unwrap();
+    std::fs::write(work.join("targets/prod/target.yaml"), "kind: Target\nname: prod\n").unwrap();
+    git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
+    push(&w, "First");
+    *w.core.repository.lock().unwrap() = bare;
+    let head = git(&work, &["rev-parse", "HEAD"]);
+    let token = w.sign_in("alice").await;
+    (w, head, token)
+}
+fn push(w: &World, subject: &str) {
+    let work = w.dir.join("work");
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", subject]);
+    git(&work, &["push", "-q", "origin", "main"]);
+}
+fn bare(w: &World, args: &[&str]) -> String {
+    git(&w.dir.join("shop.git"), args)
+}
+fn body(w: &World, base: &str, changes: Json) -> Json {
+    json!({"repository": format!("file://{}/shop.git", w.dir.display()), "folder": "targets/dev", "base": base,
+        "changes": changes, "message": "More copies\n\nFor the winter."})
+}
+/// Looks at the plan, as a person does, and then commits.
+async fn commit(w: &World, token: &str, mut b: Json, direct: bool) -> (u16, Json) {
+    let (code, p) = w.ask("plan", token, b.clone()).await;
+    if code != 200 {
+        return (code, p);
+    }
+    let of = |x: &Json| (x["target"].as_str().unwrap().to_owned(), x["plan"]["hash"].clone());
+    b["plans"] = p["plans"].as_array().unwrap().iter().map(of).collect::<serde_json::Map<_, _>>().into();
+    b["direct"] = direct.into();
+    w.ask("commit", token, b).await
+}
+const FILE: &str = "packages/shop/shop.yaml";
+
+#[tokio::test]
+async fn a_field_becomes_a_commit() {
+    let (w, head, token) = repository("commit", true).await;
+    let mut q = body(&w, &head, json!({}));
+    (q["label"], q["path"], q["value"]) = ("Service/shop".into(), json!(["spec", "copies"]), json!(5));
+    let (code, e) = w.ask("edit", &token, q).await;
+    assert_eq!((code, e["file"].as_str()), (200, Some(FILE)), "{e}");
+    assert_eq!(e["text"].as_str().unwrap(), PACKAGE.replace("copies: 3", "copies: 5"));
+    let (code, r) = commit(&w, &token, body(&w, &head, json!({FILE: e["text"]})), true).await;
+    assert_eq!((code, r["branch"].as_str()), (200, Some("main")), "{r}");
+    let id = r["commit"].as_str().unwrap();
+    assert_eq!(bare(&w, &["rev-parse", "main"]), id);
+    assert_eq!(bare(&w, &["rev-parse", "main~1"]), head);
+    assert_eq!(
+        bare(&w, &["log", "-1", "--format=%an <%ae>|%cn|%s", "main"]),
+        "Alice A <alice@example.com>|kermanich console|More copies"
+    );
+    assert!(bare(&w, &["log", "-1", "--format=%b", "main"]).contains("Kermanich-Plan: targets/dev "));
+    let diff = bare(&w, &["diff", "--numstat", "main~1", "main"]);
+    assert_eq!(diff, format!("1\t1\t{FILE}"));
+    until("a look at Git", || w.core.done.lock().unwrap().iter().any(|d| d == "alice: sync")).await;
+
+    // And back again.
+    let mut q = body(&w, "", json!({}));
+    q["commit"] = id.into();
+    let (code, r) = w.ask("revert", &token, q).await;
+    assert_eq!((code, r["changes"][FILE].as_str()), (200, Some(PACKAGE)), "{r}");
+    let (code, _) = commit(&w, &token, body(&w, id, r["changes"].clone()), true).await;
+    assert_eq!(code, 200);
+    assert_eq!(bare(&w, &["show", &format!("main:{FILE}")]) + "\n", PACKAGE);
+}
+
+#[tokio::test]
+async fn a_new_branch_is_the_rule() {
+    let (w, head, token) = repository("branch", false).await;
+    let b = body(
+        &w,
+        &head,
+        json!({FILE: PACKAGE.replace("3", "4"), "targets/dev/new.yaml": "kind: Config\nname: a\n"}),
+    );
+    let (code, r) = commit(&w, &token, b.clone(), true).await;
+    assert_eq!((code, r["code"].as_str()), (403, Some("NotAllowed")));
+    let (code, r) = commit(&w, &token, b, false).await;
+    assert_eq!(code, 200, "{r}");
+    let branch = r["branch"].as_str().unwrap();
+    assert!(branch.starts_with("kermanich/alice/more-copies-"), "{branch}");
+    assert_eq!(bare(&w, &["rev-parse", "main"]), head);
+    assert_eq!(bare(&w, &["rev-parse", branch]), r["commit"].as_str().unwrap());
+    assert!(w.core.done.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn nothing_is_written_over_somebody_else() {
+    let (w, head, token) = repository("race", true).await;
+    let other = w.sign_in("bob").await;
+    let b = |n: &str| body(&w, &head, json!({FILE: PACKAGE.replace('3', n)}));
+    // Two people at once: one wins, the other looks again.
+    let (x, y) = tokio::join!(commit(&w, &token, b("4"), true), commit(&w, &other, b("5"), true));
+    let codes = [x.0, y.0];
+    assert!(codes.contains(&200) && codes.contains(&409), "{x:?} {y:?}");
+    let lost = if x.0 == 409 { x.1 } else { y.1 };
+    assert_eq!(lost["code"], "BranchMoved");
+    assert_eq!(bare(&w, &["rev-list", "--count", "main"]), "2");
+
+    // The installation changed after the look: another plan, so another look.
+    let head = bare(&w, &["rev-parse", "main"]);
+    let mut q = body(&w, &head, json!({FILE: PACKAGE.replace('3', "6")}));
+    let (_, p) = w.ask("plan", &token, q.clone()).await;
+    q["plans"] = json!({"targets/dev": p["plans"][0]["plan"]["hash"]});
+    q["direct"] = true.into();
+    w.core.salt.store(1, Ordering::SeqCst);
+    let (code, r) = w.ask("commit", &token, q).await;
+    assert_eq!((code, r["code"].as_str()), (409, Some("PlanChanged")));
+    assert_eq!(bare(&w, &["rev-parse", "main"]), head);
+}
+
+#[tokio::test]
+async fn a_server_that_says_no_is_obeyed() {
+    use std::os::unix::fs::PermissionsExt;
+    let (w, head, token) = repository("hook", true).await;
+    let hook = w.dir.join("shop.git/hooks/pre-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho 'main is protected' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, r) = commit(&w, &token, body(&w, &head, json!({FILE: PACKAGE.replace('3', "4")})), true).await;
+    assert_eq!((code, r["code"].as_str()), (422, Some("PushRefused")), "{r}");
+    assert!(r["fix"].as_str().unwrap().contains("main is protected"), "{r}");
+    assert_eq!(bare(&w, &["rev-parse", "main"]), head);
+}
+
+#[tokio::test]
+async fn drafts_that_are_refused() {
+    let (w, head, token) = repository("refused", true).await;
+    let work = w.dir.join("work");
+    std::os::unix::fs::symlink("/etc/passwd", work.join("targets/dev/link.yaml")).unwrap();
+    std::fs::create_dir_all(work.join("other")).unwrap();
+    std::os::unix::fs::symlink("../../other", work.join("targets/dev/far")).unwrap();
+    push(&w, "Links");
+    let head = {
+        let _ = head;
+        git(&work, &["rev-parse", "HEAD"])
+    };
+    let token_of_gitlab = format!("{}{}", "glpat-", "a".repeat(20));
+    let code = |r: &Json| r["code"].as_str().unwrap_or_default().to_owned();
+    for (path, text, want) in [
+        ("../x.yaml", "a: 1\n", "BadPath"),
+        ("targets/dev/../../x.yaml", "a: 1\n", "BadPath"),
+        (".git/x.yaml", "a: 1\n", "BadPath"),
+        ("other/x.yaml", "a: 1\n", "NotTrusted"),
+        ("targets/prod/x.yaml", "a: 1\n", "NotTrusted"),
+        ("targets/dev/link.yaml", "a: 1\n", "BadPath"),
+        ("targets/dev/far/x.yaml", "a: 1\n", "BadPath"),
+        ("targets/dev/k.yaml", &format!("a: {token_of_gitlab}\n"), "LooksLikeASecret"),
+        (FILE, PACKAGE, "NoChange"),
+        (FILE, "kind: [\n", "Broken"),
+    ] {
+        let (_, r) = commit(&w, &token, body(&w, &head, json!({path: text})), true).await;
+        assert_eq!(code(&r), want, "{path}: {r}");
+        assert!(!r.to_string().contains(&token_of_gitlab));
+    }
+    let large = "#".repeat((1 << 20) + 1);
+    assert_eq!(code(&w.ask("plan", &token, body(&w, &head, json!({FILE: large}))).await.1), "TooLarge");
+    let many: serde_json::Map<_, _> =
+        (0..21).map(|i| (format!("targets/dev/{i}.yaml"), "a: 1".into())).collect();
+    assert_eq!(code(&w.ask("plan", &token, body(&w, &head, many.into())).await.1), "TooLarge");
+    let mut silent = body(&w, &head, json!({FILE: PACKAGE.replace('3', "4")}));
+    silent["message"] = " \n".into();
+    assert_eq!(code(&commit(&w, &token, silent, true).await.1), "NoMessage");
+    assert_eq!(bare(&w, &["rev-parse", "main"]), head);
+    // A repository that nobody configured.
+    let mut foreign = body(&w, &head, json!({FILE: PACKAGE.replace('3', "4")}));
+    foreign["repository"] = "file:///elsewhere.git".into();
+    assert_eq!(code(&commit(&w, &token, foreign, true).await.1), "NotAllowed");
+}
