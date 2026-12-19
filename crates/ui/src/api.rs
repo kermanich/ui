@@ -29,7 +29,10 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
     // Everything that changes something carries the name of the person.
     let act = |q: Request| async move {
         match c.live.ask(&Console::as_person(&s.person, q)).await? {
-            Reply::Done(t) => Ok::<_, No>(json!({"text": t})),
+            Reply::Done(t) => {
+                c.live.look_again();
+                Ok::<_, No>(json!({"text": t}))
+            }
             _ => Err(unexpected()),
         }
     };

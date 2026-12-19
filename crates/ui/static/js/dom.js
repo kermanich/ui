@@ -71,10 +71,12 @@ export function bytes(n) {
   while (n >= 1024 && i < 4) [n, i] = [n / 1024, i + 1];
   return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
 }
-export const cpus = (milli) => (milli >= 10000 ? `${Math.round(milli / 1000)} CPU` : milli >= 1000 ? `${(milli / 1000).toFixed(1)} CPU` : `${milli}m CPU`);
+export const cpus = (milli) => (milli >= 10000 ? `${Math.round(milli / 1000)} CPU` : milli >= 1000 ? `${(milli / 1000).toFixed(1)} CPU` : milli === 0 ? "under 1m CPU" : `${milli}m CPU`);
 export const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 export const short = (id) => (id ?? "").slice(0, 8);
 
+/** Names between backticks, as code. */
+export const ticks = (t) => String(t ?? "").split("`").map((x, i, all) => (i % 2 && i < all.length - 1 ? h("code", {}, x) : i % 2 ? `\`${x}` : x));
 /** A value in one line. */
 export function flat(v) {
   if (v === null || v === undefined) return "nothing";
@@ -131,10 +133,10 @@ export function act(text, work, props = {}) {
     ...props, on: {
       click: async () => {
         b.disabled = true;
-        b.classList.add("busy");
+        b.classList.add("working");
         try { await work(); } catch (e) { toast(e.text ?? e.message, e.fix, true); }
         b.disabled = false;
-        b.classList.remove("busy");
+        b.classList.remove("working");
       },
     },
   }, text);
@@ -142,13 +144,16 @@ export function act(text, work, props = {}) {
 }
 const toasts = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
 export function toast(text, more, bad) {
-  const t = h("div", { class: bad ? "toast bad" : "toast" }, h("b", {}, text), more ? h("div", {}, more) : null,
+  const t = h("div", { class: bad ? "toast bad" : "toast" }, h("b", {}, ticks(text)), more ? h("div", {}, ticks(more)) : null,
     h("button", { class: "quiet", "aria-label": "Close", on: { click: () => t.remove() } }, "×"));
+  t.at = Date.now();
   if (!toasts.isConnected) document.body.append(toasts);
   toasts.append(t);
   while (toasts.children.length > 4) toasts.firstChild.remove();
   setTimeout(() => t.remove(), bad ? 30000 : 8000);
 }
+/** Messages of the page before this one. One that came together with the change of the page stays. */
+export const forget = () => { for (const t of [...toasts.children]) if (Date.now() - t.at > 1500) t.remove(); };
 /** A modal window. Escape and a click beside it only ever mean no. */
 export function dialog(title, ...inside) {
   const d = h("dialog", { "aria-label": title, on: {

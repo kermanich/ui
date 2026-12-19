@@ -1,6 +1,6 @@
 // Output of a program. The page keeps the last 20,000 lines and tells the server what it has shown.
 import { stream } from "./api.js";
-import { clock, fill, h, plain, stamp } from "./dom.js";
+import { clock, count, fill, h, plain, stamp } from "./dom.js";
 import { rows } from "./lists.js";
 
 const MOST = 20000;
@@ -35,7 +35,7 @@ export function logs(el, ns, label, q, data) {
     if (follow) list.end();
     list.draw(true);
     tail.hidden = follow;
-    const about = words ? `${shown.length} of ${all.length} lines` : `${all.length} lines`;
+    const about = words ? `${shown.length} of ${all.length} lines` : count(all.length, "line");
     fill(say, about, dropped ? `, ${dropped} older ones left the page` : "", end ? `. ${end}` : socket ? ", live" : "");
   };
   const soon = () => { timer ||= setTimeout(draw, 80); };

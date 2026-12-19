@@ -22,7 +22,14 @@ export function look(o) {
   if (o.ready === "yes") return "ok";
   return o.ready === "no" && !calm(o) ? "bad" : "busy";
 }
-const calm = (o) => o.reason === "Waiting" || /^waits for/.test(o.text ?? "");
+// `Working` is a rollout or a rotation that goes on by itself. If a copy of it is in trouble, the core
+// puts the code of that trouble into the text: `the first new copy has to get ready: Crashed: …`.
+const calm = (o) => /^(Waiting|Working)$/.test(o.reason) && !/: [A-Z][A-Za-z]+: /.test(o.text ?? "") || /^waits for/.test(o.text ?? "");
+/** What the core calls a problem, without what only takes its time or waits for a person anyway. */
+export const problems = () => (now.status?.problems ?? []).filter((p) => {
+  const o = find(p.namespace, p.object);
+  return !o || o.ready === "yes" || look(o) === "bad";
+});
 export const word = (o) => {
   const l = look(o);
   if (o.state === "Retiring") return l === "wait" ? "delete waits" : "being deleted";

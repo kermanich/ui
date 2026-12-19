@@ -180,6 +180,10 @@ impl Live {
         }
         Ok(())
     }
+    /// After something that a person did. Not everything that it changes is in the list of objects.
+    pub fn look_again(&self) {
+        self.poke.notify_one();
+    }
     /// The status counts over every object, so it is asked for only while somebody looks, at most once a
     /// second, and less often when it takes long.
     async fn status(&self) {

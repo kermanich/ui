@@ -1,12 +1,14 @@
 // Everything about one object.
 import { ask, change } from "./api.js";
-import { act, bytes, clock, count, cpus, dialog, empty, fault, fill, h, link, loading, short, sign, stamp, toast, when, yaml } from "./dom.js";
+import { act, bytes, count, cpus, dialog, empty, fault, fill, h, link, loading, short, sign, stamp, ticks, toast, when, yaml } from "./dom.js";
 import { chart, column } from "./chart.js";
 import { entry } from "./overview.js";
 import { find, key, label as labelOf, look, now, word } from "./store.js";
 import { logs } from "./logs.js";
 import { terminal } from "./terminal.js";
 
+// Times in a status are milliseconds. People read dates.
+const dates = (v) => (Array.isArray(v) ? v.map(dates) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /(At|since)$/i.test(k) && x > 1e12 ? stamp(x) : dates(x)])) : v);
 const RUNS = new Set(["Service", "Job", "Postgres"]);
 export function object(el, first) {
   let q = first, ns = q.get("ns") ?? "", label = q.get("label") ?? "", tab = q.get("tab") ?? "", data = null, view = null, gone = false, timer = 0, stale = false, last = "";
@@ -25,7 +27,7 @@ export function object(el, first) {
         kind === "Secret" && imported ? h("button", { class: "main", on: { click: secret } }, "Set a value") : null,
         retiring ? act("Take the delete back", async () => { await change("undelete", { ns, label }); load(); }, { class: "main" }) : null,
         ops.map((x) => h("button", { on: { click: () => operate(x) } }, x.name)),
-        d?.object.origin.file ? h("a", { class: "button", href: edit() }, "Change") : null));
+        d?.object.origin.file && !d.object.owner ? h("a", { class: "button", href: edit() }, "Change") : null));
     fill(tabs, TABS.map(([k, t]) => h("a", { role: "tab", "aria-selected": String(tab === k), href: `#/object?${new URLSearchParams({ ns, label, ...(k ? { tab: k } : {}) })}` }, t)));
   };
   const edit = (path) => {
@@ -79,24 +81,24 @@ export function object(el, first) {
       const kids = (b?.children ?? []).map((id) => ({ o: now.objects.get(id) })).filter((x) => x.o), parent = now.objects.get(b?.owner);
       // Keeps the place of the reader when numbers change under the pointer.
       fill(info, waits.map((w) => h("div", { class: "card wait" }, h("b", {}, sign("wait", null, true), w.question ? ` ${w.text}` : ` The step ${w.step} waits for a person`), w.question ? null : h("ul", { class: "loses" }, w.loses.map((l) => h("li", {}, l))), h("div", { class: "buttons" }, h("a", { class: "button", href: `#/decide?id=${encodeURIComponent(w.id)}` }, "Look and decide")))),
-        data.why.length ? h("section", {}, h("h2", {}, "Why it is not ready"), data.why.map((w) => h("div", { class: "why card bad" }, h("p", {}, h("b", {}, w.what)), h("p", {}, w.cause), w.next ? h("p", { class: "next" }, h("b", {}, "Next: "), w.next) : null))) : null,
+        b && look(b) !== "ok" && data.why.length ? h("section", {}, h("h2", {}, "Why"), data.why.map((w) => h("div", { class: `why card ${look(b) === "bad" ? "bad" : ""}` }, h("p", {}, h("b", {}, w.what)), h("p", {}, ticks(w.cause)), w.next ? h("p", { class: "next" }, h("b", {}, "Next: "), ticks(w.next)) : null))) : null,
         h("div", { class: "relations" }, parent ? h("section", {}, h("h2", {}, "Part of"), reach([{ o: parent }])) : null, h("section", {}, h("h2", {}, "Used by"), reach(users)), h("section", {}, h("h2", {}, "Uses"), reach(uses)), kids.length ? h("section", {}, h("h2", {}, "Made of"), reach(kids)) : null),
         data.copies.length ? h("section", {}, h("h2", {}, "Copies", b?.copies ? h("span", { class: "dim" }, ` ${b.copies[0]} of ${b.copies[1]} serve`) : null), copies(data.copies)) : null,
         runs?.length ? h("section", {}, h("h2", {}, "Runs"), h("div", { class: "x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Began", "Took", "Result", "Started by", ""].map((x) => h("th", {}, x)))), h("tbody", {}, [...runs].reverse().slice(0, 30).map((r) => h("tr", {}, h("td", {}, when(r.started)), h("td", {}, r.ended ? `${Math.round((r.ended - r.started) / 1000)} s` : "–"),
           h("td", {}, sign({ Succeeded: "ok", Active: "busy", Failed: "bad", Unknown: "wait", Skipped: "off" }[r.state] ?? "busy", r.state)), h("td", {}, r.cause.startsWith("by:") ? "a person" : r.cause.startsWith("at:") ? "the clock" : "its description"), h("td", { class: "dim" }, r.text || Object.entries(r.parameters ?? {}).map(([k, v]) => `${k}=${v}`).join(" ")))))))) : null,
-        h("section", {}, h("h2", {}, "Conditions"), o.conditions.length ? h("div", { class: "x" }, h("table", {}, h("tbody", {}, o.conditions.map((c) => h("tr", {}, h("td", {}, h("b", {}, c.name)), h("td", {}, c.answer), h("td", {}, c.text || c.reason), h("td", { class: "dim" }, when(c.since))))))) : empty("Nobody has looked at it yet")),
-        o.status && typeof o.status === "object" && Object.keys(o.status).length ? h("section", {}, h("h2", {}, "Found"), h("pre", { class: "yaml" }, yaml(o.status).trim())) : null);
+        h("section", {}, h("h2", {}, "Conditions"), o.conditions.length ? h("div", { class: "x" }, h("table", {}, h("tbody", {}, o.conditions.map((c) => h("tr", {}, h("td", {}, h("b", {}, c.name)), h("td", {}, c.answer), h("td", {}, ticks(c.text || c.reason)), h("td", { class: "dim" }, when(c.since))))))) : empty("Nobody has looked at it yet")),
+        o.status && typeof o.status === "object" && Object.keys(o.status).length ? h("section", {}, h("h2", {}, "Status"), h("pre", { class: "yaml" }, yaml(dates(o.status)).trim())) : null);
     };
     const info = h("div");
     fill(body, info, usage);
     slow();
     return { data: draw, leave: () => { left = true; clearTimeout(t); } };
   };
-  const copies = (all) => h("div", { class: "x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Copy", "State", "Version", "Restarts", "Node", "Address", "Age", ""].map((t) => h("th", {}, t)))), h("tbody", {}, [...all].sort((a, b) => b.created - a.created).slice(0, 100).flatMap((c) => {
+  const copies = (all) => h("div", { class: "x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Copy", "State", "Version", "Restarts", "Node", "Address", "Started", ""].map((t) => h("th", { class: t === "Restarts" ? "n" : null }, t)))), h("tbody", {}, [...all].sort((a, b) => b.created - a.created).slice(0, 100).flatMap((c) => {
     const over = c.state === "Gone", bad = !c.ready && (c.restarts > 0 || c.reason);
-    return [h("tr", { class: over ? "dim" : null }, h("td", {}, h("code", { title: c.id }, c.id.slice(-6))), h("td", {}, sign(c.ready ? "ok" : over || c.state === "Finished" ? "off" : bad ? "bad" : "busy", c.ready ? "serves" : c.state.toLowerCase())), h("td", {}, h("code", {}, short(c.version))), h("td", { class: "n" }, c.restarts), h("td", {}, c.node), h("td", {}, c.address ?? "–"), h("td", { title: stamp(c.created) }, when(c.created)),
-      h("td", { class: "buttons" }, h("a", { href: `#/object?${new URLSearchParams({ ns, label, tab: "logs", copy: c.id })}` }, "logs"), c.state === "Running" ? h("a", { href: `#/object?${new URLSearchParams({ ns, label, tab: "terminal", copy: c.id })}` }, "terminal") : null)),
-    c.text || (c.lastOutput && !c.ready) ? h("tr", { class: "under" }, h("td", {}), h("td", { colspan: 7 }, c.text ? h("p", {}, c.text, c.exitCode !== null ? h("span", { class: "dim" }, ` exit code ${c.exitCode}`) : null) : null, c.lastOutput && !c.ready ? h("details", { open: bad && !over }, h("summary", {}, "Last output"), h("pre", {}, c.lastOutput.trimEnd())) : null)) : null];
+    return [h("tr", { class: over ? "dim" : null }, h("td", {}, h("code", { title: c.id }, c.id.slice(-6))), h("td", {}, sign(c.ready ? "ok" : over || c.state === "Finished" ? "off" : bad ? "bad" : "busy", c.ready ? "serves" : (bad && c.reason ? c.reason : c.state).toLowerCase())), h("td", {}, h("code", {}, short(c.version))), h("td", { class: "n" }, c.restarts), h("td", {}, c.node), h("td", {}, c.address ?? "–"), h("td", { title: stamp(c.created) }, when(c.created)),
+      h("td", { class: "links" }, h("a", { href: `#/object?${new URLSearchParams({ ns, label, tab: "logs", copy: c.id })}` }, "logs"), c.state === "Running" ? h("a", { href: `#/object?${new URLSearchParams({ ns, label, tab: "terminal", copy: c.id })}` }, "terminal") : null)),
+    c.text || (c.lastOutput && !c.ready) ? h("tr", { class: "under" }, h("td", {}), h("td", { colspan: 7 }, c.text ? h("p", {}, ticks(c.text)) : null, c.lastOutput && !c.ready ? h("details", { open: bad && !over }, h("summary", {}, "Last output"), h("pre", {}, c.lastOutput.trimEnd())) : null)) : null];
   }))));
   const history = () => {
     const draw = async () => {

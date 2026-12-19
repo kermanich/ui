@@ -1,9 +1,9 @@
 // Changing files. A draft lives in this browser only. The server is asked what it would do, and the one
 // thing that is ever written is a commit. What follows is the work of Git sync.
 import { ask, change as send } from "./api.js";
-import { act, count, empty, fault, fill, flat, h, link, loading, short, sign, toast, when } from "./dom.js";
+import { act, count, empty, fault, fill, flat, h, link, loading, short, sign, ticks, toast, when } from "./dom.js";
 import { plan } from "./plan.js";
-import { now } from "./store.js";
+import { now, problems } from "./store.js";
 
 const keep = (repository, folder) => `draft ${repository} ${folder}`;
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -65,7 +65,13 @@ export function change(el, q) {
     const old = branch ? null : read(k);
     if (old && changed().length === 0) draft = old;
     if (branch || !changed().length) draft = { base: source.commit, changes: branch ? {} : draft.changes, message: draft.message };
-    fill(say, draft.base !== source.commit ? movedOn() : null);
+    if (draft.base !== source.commit) {
+      // A plan of this draft would be refused, so there is nothing to show before a person decides.
+      fill(say, movedOn());
+      for (const x of [form, editor, result, commit]) fill(x);
+      return;
+    }
+    fill(say);
     frame();
     if (label && !branch) fields();
     if (branch || changed().length) look();
@@ -122,7 +128,7 @@ export function change(el, q) {
     const copies = list.findIndex((x) => x.p.join() === "copies");
     if (copies > 0) list.unshift(...list.splice(copies, 1));
     const row = ({ p, d }) => {
-      const value = at(p), name = p.join("."), place = f.places[`spec.${name}`];
+      const value = at(p), name = p.join("."), shown = p[1] === "containers" ? `${p.at(-1)} of ${p[2]}` : name, place = f.places[`spec.${name}`];
       const set = async (v) => {
         const r = await ask("edit", body({ label, path: ["spec", ...p], value: v, own: own.value === "own" }));
         put(r.file, r.text);
@@ -139,7 +145,7 @@ export function change(el, q) {
         set(t === "" ? null : d.is === "int" || (d.is === "count" && /^\d+$/.test(t)) ? Number(t) : t).catch(sorry);
       }, keydown: (e) => { if (e.key === "Enter") input.blur(); } } });
       input.value = value === undefined || value === null ? "" : String(value);
-      return h("label", { class: "field" }, h("span", {}, name), input, h("small", {}, d.about, place ? h("span", { class: "dim" }, ` ${place[0]}:${place[1]}`) : null));
+      return h("label", { class: "field" }, h("span", { title: name }, shown), input, h("small", {}, d.about, place ? h("span", { class: "dim" }, ` ${place[0]}:${place[1]}`) : null));
     };
     const basic = list.filter((x) => at(x.p) !== undefined), rest = list.filter((x) => at(x.p) === undefined);
     fill(form, h("h2", {}, "Fields of ", h("b", {}, label)), h("p", {}, "Write changes to ", own), many ? h("p", { class: "note" }, "These targets use the same package: ", shared.users.map((u) => `${u.folder} (${u.installation})`).join(", ")) : null,
@@ -170,7 +176,7 @@ export function change(el, q) {
     fill(editor, h("h2", {}, branch ? `Files of ${branch}` : "Files"), h("div", { class: "editor" }, h("ul", { class: "files" }, all.map((f) => h("li", {}, h("button", { class: f === open ? "on" : null, disabled: files.get(f) === null && !(f in draft.changes), on: { click: () => { open = f; frame(); } } }, f in draft.changes ? h("b", { title: "changed" }, "● ") : null, f.startsWith(`${folder}/`) ? f.slice(folder.length + 1) : f))),
       branch ? null : h("li", {}, h("button", { class: "quiet", on: { click: add } }, "+ new file"))),
       h("div", {}, h("p", { class: "dim" }, open, info && info.users.length > 1 ? `, used by ${info.users.length} targets` : "", info?.objects.length ? `: ${info.objects.map((o) => o.label).join(", ")}` : ""), text === null || text === undefined ? h("p", {}, "This file is removed. ", act("Keep it", async () => put(open, files.get(open)))) : area,
-        branch ? null : h("div", { class: "buttons" }, h("button", { class: "main", on: { click: () => { quiet(); look(); } } }, "See what it does"), open in draft.changes ? act("Undo this file", async () => { put(open, files.get(open) ?? null); if (!files.has(open)) { delete draft.changes[open]; save(k, draft); } frame(); if (label) fields(); look(); }) : null, text !== null && files.has(open) ? act("Remove file", async () => { put(open, null); look(); }, { class: "quiet" }) : null))));
+        branch ? null : h("div", { class: "buttons" }, h("button", { class: "main", on: { click: () => { quiet(); frame(); look(); } } }, "See what it does"), open in draft.changes ? act("Undo this file", async () => { put(open, files.get(open) ?? null); if (!files.has(open)) { delete draft.changes[open]; save(k, draft); } frame(); if (label) fields(); look(); }) : null, text !== null && files.has(open) ? act("Remove file", async () => { put(open, null); look(); }, { class: "quiet" }) : null))));
   };
   const stale = () => { if (planned) { planned = null; fill(commit, h("p", { class: "note" }, "The files have changed since this plan. Look again before you commit.")); } };
   const add = () => {
@@ -188,7 +194,7 @@ export function change(el, q) {
     let p;
     try { p = await ask("plan", body()); } catch (e) {
       if (mine !== turn || gone) return;
-      if (e.code === "BranchMoved") { await load(); return; }
+      if (e.code === "BranchMoved") return load(true);
       return fill(result, h("h2", {}, "What your change does"), diffs, fault(e, look));
     }
     if (mine !== turn || gone) return;
@@ -250,11 +256,11 @@ export function followed(el, q) {
     const seen = s?.seen === id, applied = s?.commit === id, bad = seen && ["Held", "Refused", "HistoryChanged"].includes(s.state);
     const passed = reached && !seen && !applied;
     if (seen || applied) reached = true;
-    const broken = now.status?.problems ?? [], waits = now.status?.waits ?? [], done = applied && now.status?.settled;
+    const broken = problems(), waits = now.status?.waits ?? [], done = applied && now.status?.settled;
     const title = passed ? "A newer commit has taken its place" : bad ? "The commit is not applied" : !applied ? "On its way" : done && !broken.length && !waits.length ? "Done" : waits.length ? "It waits for a person" : broken.length && now.status.settled ? "Applied, and something is broken" : "Being carried out";
     fill(el, h("h1", {}, sign(bad || (applied && broken.length) ? "bad" : done && !waits.length ? "ok" : waits.length && applied ? "wait" : "busy", null, true), title), h("ol", { class: "steps" },
-      step("ok", `Committed and pushed to ${into}`, h("code", {}, short(id))), step(seen || applied || passed ? "ok" : "busy", "Found by the core", seen || applied || passed ? null : Date.now() - began > 45000 ? "This takes longer than it should. Look at the source on the overview." : "It looks every 30 seconds, and was told to look now"),
-      step(bad ? "bad" : applied ? "ok" : "busy", bad ? s.text : applied ? "Applied" : "Applied, when the files are right", bad ? [s.fix, h("ul", { class: "errors" }, s.errors.map((e) => h("li", {}, h("code", {}, `${e.file}:${e.line}`), " ", e.what)))] : null),
+      step("ok", `Committed and pushed to ${into}`, h("code", {}, short(id))), step(seen || applied || passed ? "ok" : "busy", "Found by the core", seen || applied || passed ? null : s?.state === "Unreachable" ? [ticks(s.text), ". ", ticks(s.fix)] : Date.now() - began > 45000 ? "This takes longer than it should. Look at the source on the overview." : "It looks every 30 seconds, and was told to look now"),
+      step(bad ? "bad" : applied ? "ok" : "busy",  bad ? ticks(s.text) : applied ? "Applied" : "Applied, when the files are right", bad ? [ticks(s.fix), h("ul", { class: "errors" }, s.errors.map((e) => h("li", {}, h("code", {}, `${e.file}:${e.line}`), " ", e.what)))] : null),
       step(!applied ? "off" : done ? (broken.length ? "bad" : "ok") : "busy", done ? "Settled" : "Settled, when everything is as described", applied && !done ? [...now.objects.values()].filter((o) => o.ready !== "yes").slice(0, 8).map((o) => h("div", {}, link(o.ns, `${o.kind}/${o.name}`), ` ${o.text ?? ""}`)) : null)),
       waits.map((w) => h("p", {}, sign("wait", null, true), " ", h("a", { href: `#/decide?id=${encodeURIComponent(w.id)}` }, `${w.object}: ${w.question ? "a question" : w.step}`))),
       applied ? broken.slice(0, 5).map((p) => h("div", { class: "card bad" }, link(p.namespace, p.object), h("p", {}, p.text), p.fix ? h("p", { class: "next" }, h("b", {}, "Next: "), p.fix) : null)) : null,
@@ -278,7 +284,7 @@ export function commits(el, q) {
       const list = h("div", {}, loading()), here = { repository: s.repository, folder: s.folder };
       ask("commits", { ...here, limit: 50 }).then((all) => {
         const applied = all.findIndex((c) => c.id === s.commit);
-        fill(list, h("ol", { class: "commits" }, all.map((c, i) => h("li", {}, h("code", {}, short(c.id)), h("div", {}, h("b", {}, c.subject), h("div", { class: "dim" }, c.author, c.committer !== c.author ? ` through ${c.committer}` : "", ", ", when(c.at), `, ${count(c.files.length, "file")}`), h("div", { class: "out" })),
+        fill(list, h("ol", { class: "commitlist" }, all.map((c, i) => h("li", {}, h("code", {}, short(c.id)), h("div", {}, h("b", {}, c.subject), h("div", { class: "dim" }, c.author, c.committer !== c.author ? ` through ${c.committer}` : "", ", ", when(c.at), `, ${count(c.files.length, "file")}`), h("div", { class: "out" })),
           c.id === s.commit ? sign("ok", "applied") : applied >= 0 && i < applied ? sign(["Held", "Refused"].includes(s.state) ? "bad" : "busy", "not applied") : null,
           h("div", { class: "buttons" }, h("button", { class: "quiet", on: { click: (e) => show(e, here, c) } }, "What changed"), act("Take back", async () => {
             const r = await ask("revert", { ...here, commit: c.id });
@@ -290,8 +296,8 @@ export function commits(el, q) {
             location.hash = `#/change?${new URLSearchParams(here)}`;
           }, { class: "quiet", title: "Makes a draft that undoes this commit. You see its plan before anything is written" }))))), all.length ? null : empty("No commit touches this target"));
       }, (e) => fill(list, fault(e, () => { key = ""; load(); })));
-      return h("section", {}, h("h2", {}, s.folder, " ", sign({ Applied: "ok", Detached: "off" }[s.state] ?? (s.state === "New" ? "busy" : "bad"), s.state)), h("p", { class: "dim" }, s.repository), s.text ? h("p", {}, s.text) : null, s.errors?.length ? h("ul", { class: "errors" }, s.errors.map((e) => h("li", {}, h("code", {}, `${e.file}:${e.line}`), " ", e.what))) : null,
-        s.state === "HistoryChanged" ? accept(s) : null, h("div", { class: "buttons" }, h("a", { class: "button main", href: `#/change?${new URLSearchParams(here)}` }, "Change files"), act("Look now", () => send("sync", {}))), list);
+      return h("section", {}, h("h2", {}, s.folder, " ", sign({ Applied: "ok", Detached: "off", HistoryChanged: "wait" }[s.state] ?? (s.state === "New" ? "busy" : "bad"), s.state === "HistoryChanged" ? "History rewritten" : s.state)), h("p", { class: "dim" }, s.repository), s.text ? h("p", {}, ticks(s.text)) : null, s.errors?.length ? h("ul", { class: "errors" }, s.errors.map((e) => h("li", {}, h("code", {}, `${e.file}:${e.line}`), " ", e.what))) : null,
+        s.state === "HistoryChanged" ? accept(s) : null, h("div", { class: "buttons" }, s.state === "Detached" ? null : h("a", { class: "button main", href: `#/change?${new URLSearchParams(here)}` }, "Change files"), act("Look now", () => send("sync", {}))), list);
     }));
   };
   const accept = (s) => {

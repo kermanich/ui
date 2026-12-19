@@ -2,7 +2,7 @@
 import { ask } from "./api.js";
 import { act, bytes, count, cpus, empty, fault, fill, h, link, loading, sign, to } from "./dom.js";
 import { chart, column } from "./chart.js";
-import { entry } from "./overview.js";
+import { entry, matters } from "./overview.js";
 import { label, look, now, word } from "./store.js";
 
 /** Rows of one height. `row(item, index)` makes one. */
@@ -113,25 +113,26 @@ export function objects(el, q) {
 export function activity(el) {
   const list = h("ol", { class: "log wide" }), more = h("div"), say = h("div");
   const news = h("button", { hidden: true, on: { click: () => load(0) } }, "Something happened since. Show it");
+  const steps = h("input", { type: "checkbox", on: { change: () => draw() } });
   let first = 0, all = [], revision = now.status?.revision;
   const load = async (before) => {
     if (!before) fill(say, loading());
     try {
-      const l = await ask("activity", { before, limit: 100 });
+      const l = await ask("activity", { before, limit: 400 });
       if (!before) { all = []; news.hidden = true; revision = now.status?.revision; }
       all = [...l, ...all];
       first = l[0]?.at ?? 0;
       fill(say, all.length ? null : empty("Nothing has happened yet"));
       draw();
-      fill(more, l.length === 100 ? act("Earlier", () => load(first)) : h("p", { class: "dim" }, "This is where it began"));
+      fill(more, l.length === 400 ? act("Earlier", () => load(first)) : h("p", { class: "dim" }, "This is where it began"));
     } catch (e) { fill(say, fault(e, () => load(before))); }
   };
   const draw = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-    fill(list, [...all].reverse().filter((e) => words.every((w) => `${e.who} ${e.label} ${e.what}`.toLowerCase().includes(w))).map(entry));
+    fill(list, [...all].reverse().filter((e) => (steps.checked || matters(e)) && words.every((w) => `${e.who} ${e.label} ${e.what}`.toLowerCase().includes(w))).map(entry));
   };
   const search = h("input", { type: "search", placeholder: "Filter: a person, an object", "aria-label": "Filter", on: { input: draw } });
-  fill(el, h("div", { class: "tools" }, h("h1", {}, "Activity"), search, news), h("p", { class: "dim" }, "Who did what. Every change of the installation is in here, also those of programs."), say, list, more);
+  fill(el, h("div", { class: "tools" }, h("h1", {}, "Activity"), search, h("label", { class: "check" }, steps, "also every step of programs"), news), h("p", { class: "dim" }, "Who did what. Every change of the installation is in here, also those of programs."), say, list, more);
   load(0);
   return { title: "Activity", update: () => { if (revision && now.status?.revision !== revision) news.hidden = false; } };
 }

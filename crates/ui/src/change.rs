@@ -403,7 +403,7 @@ pub async fn commit(c: &Console, person: &str, j: &Json) -> Result<Json> {
             return Err(moved(&s.branch));
         }
         let f = Fault::new("PushRefused", "the repository did not take the commit. Nothing was changed");
-        return Err(f.fix(e.said).into());
+        return Err(f.fix(said_by_server(&e.said)).into());
     }
     if direct {
         // Only so that nobody waits half a minute. The core would find the commit by itself.
@@ -412,6 +412,12 @@ pub async fn commit(c: &Console, person: &str, j: &Json) -> Result<Json> {
         tokio::spawn(async move { live.ask(&q).await });
     }
     Ok(json!({"commit": id, "branch": branch, "direct": direct, "into": s.branch}))
+}
+/// What a hook or a protected branch says to people. Without such words, all that git said.
+fn said_by_server(all: &str) -> String {
+    let words = all.lines().filter_map(|l| l.strip_prefix("remote:")).map(str::trim);
+    let words: Vec<&str> = words.filter(|l| !l.is_empty()).collect();
+    if words.is_empty() { all.to_owned() } else { words.join("\n") }
 }
 /// `kermanich/alice/more-copies-1a2b3c4d`: says who and what, and never meets another branch.
 fn branch_for(person: &str, subject: &str, short: &str) -> String {

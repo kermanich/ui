@@ -228,6 +228,8 @@ async fn call(c: Arc<Console>, what: &str, r: Request<Incoming>) -> Result<Answe
     let token = r.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
     let token = token.and_then(|t| t.strip_prefix("Bearer ")).unwrap_or_default().to_owned();
     let session: Option<Arc<Session>> = c.sessions.find(&token);
+    // A new link counts also in a browser that is signed in, perhaps as somebody else.
+    let session = session.filter(|_| what != "login");
     if session.is_none() && what != "login" {
         return Err(signed_out());
     }

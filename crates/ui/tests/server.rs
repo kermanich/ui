@@ -163,6 +163,10 @@ async fn who_is_kept_out() {
         assert_eq!(text(&mut s).await["closed"], 4001);
     }
     assert_eq!(w.ask("login", "", json!({"code": "guess"})).await.0, 401);
+    // A new link in a browser that is signed in as somebody else.
+    let old = w.sign_in("alice").await;
+    let (code, j) = w.ask("login", &old, json!({"code": w.console.sessions.code("bob")})).await;
+    assert_eq!((code, &j["person"]), (200, &json!("bob")), "{j}");
     assert_eq!(*w.core.done.lock().unwrap(), ["alice: sync"]);
 
     // Too much of anything.

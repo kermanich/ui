@@ -1,6 +1,6 @@
 // Plans, and the one place where a person agrees to lose something.
 import { ask, change } from "./api.js";
-import { act, count, empty, fault, fill, flat, h, link, loading, sign } from "./dom.js";
+import { act, count, empty, fault, fill, flat, h, link, loading, sign, ticks } from "./dom.js";
 import { find, now } from "./store.js";
 
 const VERB = { Create: ["+", "create", "ok"], Change: ["~", "change", "busy"], Restart: ["↻", "restart", "busy"], Replace: ["±", "replace", "wait"], Delete: ["−", "delete", "bad"], Move: ["→", "move", "busy"], Detach: ["○", "detach", "off"], None: ["=", "nothing", "off"] };
@@ -20,7 +20,7 @@ export function plan(p, ns) {
   real.sort((a, b) => Number(b.loss) - Number(a.loss) || RANK.indexOf(a.action) - RANK.indexOf(b.action) || a.object.localeCompare(b.object, "en", { numeric: true }));
   const n = (a) => real.filter((g) => g.action === a).length;
   const search = h("input", { type: "search", placeholder: "Filter objects and fields", "aria-label": "Filter the plan", on: { input: () => { most = AT_ONCE; draw(); } } });
-  const list = h("div", { class: "groups" });
+  const list = h("div", { class: "stepsof" });
   let most = AT_ONCE, only = null;
   const chips = h("div", { class: "chips" });
   const draw = () => {
@@ -36,16 +36,16 @@ export function plan(p, ns) {
     p.waits.length ? h("div", { class: "card wait" }, h("b", {}, sign("wait", null, true), " This will wait for a person"), h("p", {}, "Nothing is lost by itself. After the change is applied, each of these waits until somebody permits it:"),
       p.waits.map((w) => h("div", {}, h("b", {}, w.object), ` ${w.step}`, h("ul", { class: "loses" }, w.loses.map((l) => h("li", {}, l)))))) : null,
     lost.length && !p.waits.length ? h("div", { class: "card bad" }, h("b", {}, `${count(lost.length, "object")} would lose data`)) : null,
-    p.notes.map((t) => h("p", { class: "note" }, t)), h("div", { class: "tools" }, chips, real.length > 12 ? search : null), list);
+    p.notes.map((t) => h("p", { class: "note" }, ticks(t))), h("div", { class: "tools" }, chips, real.length > 12 ? search : null), list);
 }
 const SURE = { exact: "certain", estimated: "estimated" };
 function group(g, ns, open) {
   const [shape, verb, colour] = VERB[g.action];
   const body = () => h("table", {}, h("tbody", {}, g.lines.filter((l) => l.path || l.why || l.loss || l.downtime || l.certainty !== "exact").slice(0, 300).map((l) => h("tr", { class: l.loss ? "lost" : null },
-    h("td", { class: "path" }, l.path || h("span", { class: "dim" }, "the object")), h("td", { class: "values" }, l.path ? [h("del", {}, cut(l.before)), " → ", h("ins", {}, cut(l.after))] : null, l.why ? h("div", { class: "dim" }, l.why) : null,
+    h("td", { class: "path" }, l.path || h("span", { class: "dim" }, "the object")), h("td", { class: "values" }, l.path ? [h("del", {}, cut(l.before)), " → ", h("ins", {}, cut(l.after))] : null, l.why ? h("div", { class: "dim" }, ticks(l.why)) : null,
       l.loss ? h("div", { class: "bad" }, h("b", {}, "Loses: "), l.loss === "data" ? "its data" : l.loss) : null, l.downtime ? h("div", { class: "wait" }, `Down for about ${l.downtime} s`) : null),
     h("td", { class: "sure" }, l.certainty in SURE ? h("span", { class: l.certainty === "exact" ? "dim" : "wait" }, SURE[l.certainty]) : h("span", { class: "wait" }, `${l.certainty} `, l.about))))));
-  const d = h("details", { class: "group", open, on: { toggle: () => { if (d.open && !d.querySelector("table")) d.append(body()); } } },
+  const d = h("details", { class: "step", open, on: { toggle: () => { if (d.open && !d.querySelector("table")) d.append(body()); } } },
     h("summary", {}, h("span", { class: `verb ${colour}` }, h("i", { "aria-hidden": "true" }, shape), verb), h("b", {}, g.object), ns && find(ns, g.object) ? link(ns, g.object, null, "open") : null,
       g.loss ? h("span", { class: "tag bad" }, "loses data") : null, g.down ? h("span", { class: "tag wait" }, `down ${g.down} s`) : null, g.unsure ? h("span", { class: "tag wait" }, "not certain") : null));
   if (open) d.append(body());
@@ -79,7 +79,7 @@ export function decide(el, q) {
       }
       away();
     }, { class: "danger", disabled: true });
-    fill(el, top, h("div", { class: "card bad" }, h("p", {}, "The step ", h("b", {}, o.step), " loses for good:"), h("ul", { class: "loses big" }, (o.loses.length ? o.loses : ["It does not say what is lost, so count on everything"]).map((l) => h("li", {}, l)))),
+    fill(el, top, h("div", { class: "card bad" }, h("p", {}, "The step ", h("b", {}, o.step), " loses:"), h("ul", { class: "loses big" }, (o.loses.length ? o.loses : ["It does not say what is lost, so count on everything"]).map((l) => h("li", {}, l)))),
       h("p", {}, "Nothing happens as long as nobody permits it. ", o.step === "delete" || o.step === "destroy" ? "If this delete is a mistake, take it back on the page of the object or put the object back into its files." : null),
       h("label", { class: "confirm" }, h("span", {}, "To permit it, type ", h("code", {}, o.object)), typed), h("div", { class: "buttons" }, go, h("a", { class: "button", href: "#/" }, "Leave it as it is")),
       h("p", { class: "dim" }, "The permit is for exactly this plan, ", h("code", {}, o.planHash.slice(0, 12)), ", and holds for one hour. If the plan becomes another one, it must be permitted again. The audit log keeps your name."));

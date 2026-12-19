@@ -1,7 +1,7 @@
 // Where an address leads, the frame around every page, keys, and signing in.
 import { ask, onSignedOut, signIn, signedOut, token } from "./api.js";
-import { act, ago, count, dialog, fill, h, sign, toast, when } from "./dom.js";
-import { connect, disconnect, label, listen, look, now } from "./store.js";
+import { act, ago, count, dialog, fill, forget, h, sign, toast, when } from "./dom.js";
+import { connect, disconnect, label, listen, look, now, problems } from "./store.js";
 import { overview } from "./overview.js";
 import { activity, machine, objects } from "./lists.js";
 import { object } from "./object.js";
@@ -47,7 +47,7 @@ function frame() {
 }
 function paint() {
   const s = now.status, waits = s?.waits?.length ?? 0;
-  const broken = s?.problems?.length ?? 0;
+  const broken = problems().length;
   fill(nav, NAV.map(([p, t]) => h("a", { href: `#/${p}`, "aria-current": page?.name === p ? "page" : null }, t,
     p === "" && waits ? h("b", { class: "wait", title: `${count(waits, "thing")} waiting for a person` }, waits) : null)));
   const title = page?.title ?? "Overview";
@@ -64,8 +64,8 @@ function paint() {
   const away = !now.online && now.status;
   notice.hidden = !(lost || away);
   if (lost) {
-    fill(notice, h("b", {}, "The core is not reachable since ", when(now.core.since), ". "),
-      now.status ? ["What you see is the state from ", when(now.core.at), ". Running programs are not affected. "] : null,
+    fill(notice, h("b", {}, "The core does not answer. "),
+      now.status ? ["What you see is from ", when(now.core.at), ". Running programs are not affected. "] : null,
       h("code", {}, now.core.why?.text), " On the server: ", h("code", {}, "systemctl status kermanich-core"));
   } else if (away) fill(notice, h("b", {}, "No connection to the console. "), "Trying again. What you see is from ", when(now.core.at), ".");
   else if (now.online && !now.core.up) setTimeout(paint, 2600);
@@ -166,6 +166,7 @@ async function start() {
 onSignedOut(() => { disconnect(); welcome("Your session has ended"); });
 listen((what) => { if (token() && page) { paint(); page.update?.(what); } });
 window.addEventListener("hashchange", () => {
+  forget();
   const code = location.hash.match(/^#login=(.+)$/);
   if (code) enter(code[1]);
   else go();

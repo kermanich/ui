@@ -1,8 +1,8 @@
 // The first page answers four questions: is everything fine, what waits for me, what is broken and why,
 // and what has just changed.
 import { ask, change } from "./api.js";
-import { act, bytes, count, cpus, empty, fault, fill, h, link, loading, short, sign, when } from "./dom.js";
-import { label, look, now } from "./store.js";
+import { act, bytes, count, cpus, empty, fault, fill, h, link, loading, short, sign, ticks, when } from "./dom.js";
+import { label, look, now, problems } from "./store.js";
 import { column } from "./chart.js";
 
 export function overview(el) {
@@ -18,7 +18,7 @@ export function overview(el) {
       try {
         usage = await ask("usage");
         // The audit log only grows when something is written.
-        if (s?.revision !== revision) [entries, revision] = [await ask("activity", { limit: 12 }), s?.revision];
+        if (s?.revision !== revision) [entries, revision] = [await ask("activity", { limit: 300 }), s?.revision];
       } catch { /* the notice above says what is wrong */ }
       if (gone) return;
       showMachines(machines, usage);
@@ -27,7 +27,7 @@ export function overview(el) {
     timer = setTimeout(slow, 15000);
   };
   const showNews = () => fill(news, h("h2", {}, "Lately ", h("a", { href: "#/activity", class: "more" }, "all")), entries === null ? loading()
-    : entries.length ? h("ol", { class: "log" }, [...entries].reverse().map(entry)) : empty("Nothing has happened yet"));
+    : entries.length ? h("ol", { class: "log" }, digest([...entries].reverse().filter(matters)).slice(0, 12).map(entry)) : empty("Nothing has happened yet"));
   const show = () => {
     const s = now.status;
     if (!s) {
@@ -35,19 +35,20 @@ export function overview(el) {
         now.online && !now.core.up ? fault({ text: now.core.why?.text ?? "", fix: "On the server:\nsystemctl status kermanich-core\njournalctl -u kermanich-core -n 50" }) : loading("Asking for the state of the installation"));
       return;
     }
-    const w = s.waits ?? [], p = s.problems ?? [];
+    const w = s.waits ?? [], p = problems();
     const active = [...now.objects.values()].filter((o) => look(o) === "busy");
-    const held = (s.sources ?? []).filter((x) => !["Applied", "New"].includes(x.state));
+    const gone = (s.sources ?? []).filter((x) => x.state === "Detached");
+    const held = (s.sources ?? []).filter((x) => !["Applied", "New", "Detached"].includes(x.state));
     const title = p.length ? `${count(p.length, "object")} ${p.length === 1 ? "is" : "are"} broken`
       : w.length ? `${count(w.length, "thing")} ${w.length === 1 ? "waits" : "wait"} for you`
-        : held.length ? "Some files are not applied" : !s.settled ? "Work is in progress" : s.objects.total ? "Everything is as described" : "Nothing is described yet";
-    fill(lead, h("h1", {}, sign(p.length ? "bad" : w.length || held.length ? "wait" : s.settled ? "ok" : "busy", null, true), title),
+        : held.length ? held.every((x) => x.state === "HistoryChanged") ? "Somebody rewrote the history of a branch" : "Some files are not applied" : !s.settled ? "Work is in progress" : gone.length ? `${count(gone.length, "target")} left Git and ${gone.length === 1 ? "is" : "are"} detached` : s.objects.total ? "Everything is as described" : "Nothing is described yet";
+    fill(lead, h("h1", {}, sign(p.length ? "bad" : w.length || held.length ? "wait" : !s.settled ? "busy" : gone.length ? "off" : "ok", null, true), title),
       h("p", { class: "facts" }, h("a", { href: "#/objects" }, `${s.objects.ready} of ${count(s.objects.total, "object")} ready`),
         s.objects.detached ? h("a", { href: "#/objects?show=off" }, `${s.objects.detached} detached`) : null, h("span", {}, `revision ${s.revision}`), h("span", {}, "seen ", when(now.core.at))));
     fill(waits, w.length ? [h("h2", {}, "Waits for you"), w.map(waiting)] : null);
     fill(broken, p.length ? [h("h2", {}, "Broken"), h("ul", { class: "cards" }, p.slice(0, 50).map((x) => h("li", { class: "card bad" },
       h("div", {}, sign("bad", null, true), link(x.namespace, x.object), h("span", { class: "dim" }, x.namespace)),
-      h("p", {}, x.text), x.fix ? h("p", { class: "next" }, h("b", {}, "Next: "), x.fix) : null,
+      h("p", {}, ticks(x.text)), x.fix ? h("p", { class: "next" }, h("b", {}, "Next: "), ticks(x.fix)) : null,
       h("div", { class: "buttons" }, link(x.namespace, x.object, null, "Why"), ["Service", "Job", "Postgres"].includes(x.object.split("/")[0]) ? link(x.namespace, x.object, "logs", "Logs") : null)))),
       p.length > 50 ? h("p", {}, h("a", { href: "#/objects?show=bad" }, `and ${p.length - 50} more`)) : null] : null);
     fill(moving, active.length ? [h("h2", {}, "In progress"), h("ul", { class: "plainlist" }, active.slice(0, 8).map((o) => h("li", {}, sign("busy", null, true), link(o.ns, label(o)), h("span", { class: "dim" }, o.text || o.reason)))),
@@ -67,15 +68,16 @@ export function waiting(w) {
     h("div", { class: "buttons" }, h("a", { class: "button", href: `#/decide?id=${encodeURIComponent(w.id)}` }, w.question ? "Answer" : "Look and decide")));
 }
 
+const NAME = { HistoryChanged: "History rewritten" };
 const KIND = { Applied: "ok", New: "busy", Held: "bad", Refused: "bad", HistoryChanged: "wait", Detached: "off", Unreachable: "bad" };
 function source(s) {
   const q = new URLSearchParams({ repository: s.repository, folder: s.folder });
   return h("div", { class: "card" },
-    h("div", {}, sign(KIND[s.state] ?? "busy", s.state), h("b", {}, s.folder || s.repository), h("span", { class: "dim cut", title: s.repository }, s.repository)),
-    s.text ? h("p", {}, s.text) : null, s.fix ? h("p", { class: "next" }, h("b", {}, "Next: "), s.fix) : null,
+    h("div", {}, sign(KIND[s.state] ?? "busy", NAME[s.state] ?? s.state), h("b", {}, s.folder || s.repository), h("span", { class: "dim cut", title: s.repository }, s.repository)),
+    s.text ? h("p", {}, ticks(s.text)) : null, s.fix ? h("p", { class: "next" }, h("b", {}, "Next: "), ticks(s.fix)) : null,
     s.errors?.length ? h("ul", { class: "errors" }, s.errors.map((e) => h("li", {}, h("code", {}, `${e.file}:${e.line}`), " ", e.what))) : null,
     h("p", { class: "facts" }, h("span", {}, "applied ", h("code", {}, short(s.commit) || "nothing")), s.seen && s.seen !== s.commit ? h("span", {}, "newest ", h("code", {}, short(s.seen))) : null),
-    h("div", { class: "buttons" }, h("a", { href: `#/commits?${q}` }, "Commits"), h("a", { href: `#/change?${q}` }, "Change files"), act("Look now", () => change("sync", {}), { class: "quiet", title: "Fetch now instead of within 30 seconds" })));
+    h("div", { class: "buttons" }, h("a", { class: "button", href: `#/commits?${q}` }, s.state === "HistoryChanged" ? "Look and decide" : "Commits"), s.state === "Detached" ? null : h("a", { class: "button", href: `#/change?${q}` }, "Change files"), act("Look now", () => change("sync", {}), { title: "Fetch now instead of within 30 seconds" })));
 }
 
 function meter(name, used, all, show) {
@@ -90,10 +92,23 @@ export function showMachines(el, u) {
   }), (now.status?.notes ?? []).map((t) => h("p", { class: "card wait" }, t)));
 }
 
+/** Single steps of programs are noise until something goes wrong. */
+export const matters = (e) => !/^calls `|` done$/.test(e.what);
+/** Many objects to which the same happened at once become one line. */
+function digest(all) {
+  const out = [];
+  for (const e of all) {
+    const l = out.at(-1);
+    if (l && l.who === e.who && l.what === e.what && l.label && e.label && Math.abs(l.at - e.at) < 3000) l.more = (l.more ?? 0) + 1;
+    else out.push({ ...e });
+  }
+  return out;
+}
+const brief = (v) => (typeof v !== "string" ? JSON.stringify(v) : /^([0-9a-f]{32,}|[0-9a-z]{26})$/.test(v) ? v.slice(0, 8) : v.length > 90 ? `${v.slice(0, 90)}…` : v);
 /** One line of the audit log. */
 export function entry(e) {
   const o = now.objects.get(e.id);
-  const d = e.detail && typeof e.detail === "object" && !Array.isArray(e.detail) ? Object.entries(e.detail).map(([k, v]) => `${k} ${typeof v === "string" ? (v.length > 24 ? v.slice(0, 8) : v) : JSON.stringify(v)}`).join(", ")
+  const d = e.detail && typeof e.detail === "object" && !Array.isArray(e.detail) ? Object.entries(e.detail).map(([k, v]) => `${k} ${brief(v)}`).join(", ")
     : Array.isArray(e.detail) ? e.detail.join(" ") : e.detail;
-  return h("li", {}, when(e.at), h("span", {}, o ? link(o.ns, label(o)) : h("b", {}, e.label), " ", e.what, d ? h("span", { class: "dim" }, ` ${d}`) : null), h("span", { class: "who" }, e.who));
+  return h("li", {}, when(e.at), h("span", {}, o ? link(o.ns, label(o)) : h("b", {}, e.label), e.more ? ` and ${e.more} more ` : " ", ticks(e.what), d ? h("span", { class: "dim" }, ` ${d}`) : null), h("span", { class: "who" }, e.who));
 }
