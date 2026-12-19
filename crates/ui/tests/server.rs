@@ -202,6 +202,8 @@ async fn a_loss_needs_the_name_and_the_plan_that_was_shown() {
     assert!(w.core.done.lock().unwrap().is_empty());
     assert_eq!(w.ask("allow", &token, allow("h1", "Volume/uploads")).await.0, 200);
     assert_eq!(*w.core.done.lock().unwrap(), ["alice: allow op-1"]);
+    assert_eq!(w.ask("answer", &token, json!({"id": "q-1", "choice": "keep"})).await.0, 200);
+    assert_eq!(w.core.done.lock().unwrap().last().unwrap(), "alice: answer q-1 keep");
     // A secret goes in and does not come back.
     let q = json!({"ns": "/shop", "label": "Secret/key", "keys": {"value": "hunter2-hunter2"}});
     let (code, j) = w.ask("secret", &token, q).await;

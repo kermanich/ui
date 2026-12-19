@@ -159,6 +159,10 @@ impl Core {
                 note(&format!("allow {id}"));
                 done("permitted")
             }
+            Request::Answer { question, choice } => {
+                note(&format!("answer {question} {choice}"));
+                done("answered")
+            }
             Request::SetSecret { name, keys, .. } => {
                 note(&format!("secret {name} {}", keys.iter().map(|k| k.0.as_str()).collect::<String>()));
                 done("stored")

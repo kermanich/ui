@@ -30,7 +30,7 @@ button.quiet { background: none; border-color: transparent; color: var(--link); 
 button:disabled { opacity: .5; cursor: default; }
 button.working::after { content: "…"; }
 :focus-visible { outline: 2px solid var(--line); outline-offset: 1px; }
-main:focus { outline: none; }
+main { position: relative; } main:focus { outline: none; }
 kbd { font: 11px var(--mono); border: 1px solid var(--edge); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; margin-right: 3px; }
 table { border-collapse: collapse; width: 100%; }
 th { text-align: left; font-weight: 500; color: var(--dim); font-size: 12px; }

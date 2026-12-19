@@ -39,10 +39,11 @@ export function overview(el) {
     const active = [...now.objects.values()].filter((o) => look(o) === "busy");
     const gone = (s.sources ?? []).filter((x) => x.state === "Detached");
     const held = (s.sources ?? []).filter((x) => !["Applied", "New", "Detached"].includes(x.state));
-    const title = p.length ? `${count(p.length, "object")} ${p.length === 1 ? "is" : "are"} broken`
+    const away = !now.core.up;
+    const title = away ? "This is what was seen last" : p.length ? `${count(p.length, "object")} ${p.length === 1 ? "is" : "are"} broken`
       : w.length ? `${count(w.length, "thing")} ${w.length === 1 ? "waits" : "wait"} for you`
         : held.length ? held.every((x) => x.state === "HistoryChanged") ? "Somebody rewrote the history of a branch" : "Some files are not applied" : !s.settled ? "Work is in progress" : gone.length ? `${count(gone.length, "target")} left Git and ${gone.length === 1 ? "is" : "are"} detached` : s.objects.total ? "Everything is as described" : "Nothing is described yet";
-    fill(lead, h("h1", {}, sign(p.length ? "bad" : w.length || held.length ? "wait" : !s.settled ? "busy" : gone.length ? "off" : "ok", null, true), title),
+    fill(lead, h("h1", {}, sign(away ? "off" : p.length ? "bad" : w.length || held.length ? "wait" : !s.settled ? "busy" : gone.length ? "off" : "ok", null, true), title),
       h("p", { class: "facts" }, h("a", { href: "#/objects" }, `${s.objects.ready} of ${count(s.objects.total, "object")} ready`),
         s.objects.detached ? h("a", { href: "#/objects?show=off" }, `${s.objects.detached} detached`) : null, h("span", {}, `revision ${s.revision}`), h("span", {}, "seen ", when(now.core.at))));
     fill(waits, w.length ? [h("h2", {}, "Waits for you"), w.map(waiting)] : null);
