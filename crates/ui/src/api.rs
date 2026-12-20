@@ -100,7 +100,7 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
                 let lost = c
                     .lost
                     .iter()
-                    .map(|l| json!({"object": format!("{}/{}", l.kind, l.name), "what": l.what}));
+                    .map(|l| json!({"object": format!("{}/{} in {}", l.kind, l.name, l.namespace), "what": l.what}));
                 json!({"content": BASE64_URL_SAFE_NO_PAD.encode(&b), "lost": lost.collect::<Json>(),
                     "until": c.not_after})
             }

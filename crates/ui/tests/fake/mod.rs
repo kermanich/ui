@@ -186,6 +186,7 @@ impl Core {
                     plan_hash: self.plan_hash.lock().unwrap().clone(),
                     lost: vec![Lost {
                         object: Id::from_parts(1, 1),
+                        namespace: "/shop".into(),
                         kind: "Volume".into(),
                         name: "uploads".into(),
                         what: "everything on the disk. There will be no backup".into(),

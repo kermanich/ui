@@ -197,7 +197,7 @@ async fn a_loss_needs_a_signature_for_what_was_shown() {
     let token = w.sign_in("alice").await;
     assert_eq!(w.ask("allow", &token, json!({"id": "op-1", "planHash": "h1"})).await.0, 404);
     let (code, j) = w.ask("approval", &token, json!({"id": "op-1"})).await;
-    assert_eq!((code, j["lost"][0]["object"].as_str()), (200, Some("Volume/uploads")));
+    assert_eq!((code, j["lost"][0]["object"].as_str()), (200, Some("Volume/uploads in /shop")));
     let approve = |content: &str, signature: &str| json!({"content": content, "signature": signature});
     let content = j["content"].as_str().unwrap().to_owned();
     assert_ne!(w.ask("approve", &token, approve("***", "signed")).await.0, 200);
