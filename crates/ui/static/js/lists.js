@@ -136,39 +136,3 @@ export function activity(el) {
   load(0);
   return { title: "Activity", update: () => { if (revision && now.status?.revision !== revision) news.hidden = false; } };
 }
-
-export function machine(el) {
-  let timer = 0, gone = false;
-  const body = h("div", {}, loading());
-  fill(el, h("h1", {}, "Machine"), body);
-  const load = async () => {
-    try {
-      const u = await ask("usage");
-      if (gone) return;
-      const of = new Map();
-      for (const c of u.copies) {
-        const k = of.get(c.object) ?? { cpu: 0, memory: 0, most: 0, killed: 0, n: 0 };
-        k.cpu += c.points.cpu.at(-1) ?? 0;
-        k.memory += c.points.memory.at(-1) ?? 0;
-        k.most += c.memoryMax ?? 0;
-        k.killed += c.outOfMemory;
-        k.n += 1;
-        of.set(c.object, k);
-      }
-      const table = [...of].sort((a, b) => b[1].memory - a[1].memory).slice(0, 100);
-      fill(body, u.nodes.map((n) => {
-        const st = now.status?.nodes.find((x) => x.name === n.name);
-        return h("section", {}, h("h2", {}, n.name, " ", st ? sign(st.connected ? "ok" : "bad", st.connected ? "connected" : "not connected") : null), h("div", { class: "charts" },
-          chart("CPU", column(n.points, "cpu"), cpus, n.cpuMax, "of"), chart("Memory", column(n.points, "memory"), bytes, n.memoryMax, "of"), chart("Disk", column(n.points, "disk"), bytes, n.diskMax, "of")));
-      }), h("h2", {}, "What uses it"), table.length ? h("div", { class: "x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Object", "Copies", "CPU", "Memory", "Memory limit", "Out of memory"].map((t, i) => h("th", { class: i ? "n" : null }, t)))),
-        h("tbody", {}, table.map(([id, k]) => {
-          const o = now.objects.get(id);
-          return h("tr", {}, h("td", {}, o ? link(o.ns, label(o)) : h("code", {}, id)), h("td", { class: "n" }, k.n), h("td", { class: "n" }, cpus(k.cpu)), h("td", { class: "n" }, bytes(k.memory)), h("td", { class: "n" }, k.most ? bytes(k.most) : "none"), h("td", { class: "n" }, k.killed ? h("b", { class: "bad" }, count(k.killed, "time")) : "never"));
-        })))) : empty("Nothing has been measured yet. The first numbers come after 15 seconds."),
-        h("p", { class: "dim" }, "The last hour, one point every 15 seconds, kept in the memory of the core. A restart of the core begins a new hour. For longer times use a monitoring system."));
-    } catch (e) { if (!gone) fill(body, fault(e, load)); }
-    if (!gone) timer = setTimeout(load, 15000);
-  };
-  load();
-  return { title: "Machine", leave: () => { gone = true; clearTimeout(timer); } };
-}

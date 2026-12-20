@@ -58,6 +58,8 @@ export function stamp(ms) {
   const d = new Date(ms);
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${clock(ms)}`;
 }
+/** A moment to come, with its day when that is not today. */
+export const at = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? clock(ms) : stamp(ms)).slice(0, -3);
 /** A time that stays right while the page is open. */
 export const when = (ms) => h("time", { "data-at": ms, title: ms ? stamp(ms) : "" }, ago(ms));
 setInterval(() => {

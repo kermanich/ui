@@ -134,3 +134,13 @@ dialog { border: 1px solid var(--edge); border-radius: 10px; padding: 0; backgro
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media (forced-colors: active) { .chip.on, nav a[aria-current] { outline: 2px solid; } }
 pre.command { white-space: pre-wrap; word-break: break-all; background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 8px 10px; max-height: 12em; overflow: auto; }
+
+[aria-disabled=true].denied { opacity: .55; border-style: dashed; cursor: help; background: none; color: inherit; border-color: var(--edge); }
+.stages { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 12px 0; } .stages li { border: 1px solid var(--edge); border-radius: 14px; padding: 2px 12px; color: var(--dim); } .stages .done { color: var(--ink); } .stages .done::before { content: "\2713  "; color: var(--ok); } .stages .now { border-color: var(--line); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font-weight: 600; } .stages .back { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+.split { display: flex; height: 26px; border-radius: 6px; overflow: hidden; gap: 2px; margin: 8px 0; } .split i { font: 12px/26px var(--mono); background: var(--edge); color: var(--ink); padding: 0 8px; overflow: hidden; white-space: nowrap; min-width: 3px; } .split .new { background: light-dark(#1f5266, #2d6f86); color: #fff; }
+.rollout h2 { margin-top: 18px; } .rollout > div:first-child h2 { font-size: 16px; margin: 0; } .rollout > div:first-child { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } td.wrap { overflow-wrap: anywhere; min-width: 160px; } td.half { width: 32%; min-width: 130px; }
+.plain { margin: 4px 0; padding-left: 4px; list-style: none; } .plain li { padding: 2px 0; overflow-wrap: anywhere; } .todo li { margin: 14px 0; } .steps.small li { font-size: 13.5px; padding: 4px 0; } .steps.small { margin-top: 6px; }
+.run { border: 1px solid var(--edge); border-radius: 8px; background: var(--card); padding: 0 14px; margin: 8px 0; } .run summary { display: flex; gap: 10px; align-items: baseline; padding: 9px 0; cursor: pointer; flex-wrap: wrap; } .run[open] { padding-bottom: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: 12px; } .grid .card { margin: 0; } .meter .bar { min-width: 40px; }
+.print { font: 14px/1.9 var(--mono); overflow-wrap: anywhere; } .print span { margin-right: 10px; display: inline-block; } .print .unsaid { color: var(--wait); font-weight: 700; }
+input.wide { min-width: min(340px, 100%); }

@@ -86,7 +86,7 @@ function meter(name, used, all, show) {
   return h("div", { class: "meter" }, h("span", {}, name), h("div", { class: `bar${part > 0.9 ? " bad" : ""}`, role: "img", "aria-label": `${Math.round(part * 100)} %` }, h("i", { style: { width: `${Math.min(100, part * 100)}%` } })), h("span", {}, `${show(used)} of ${show(all)}`));
 }
 export function showMachines(el, u) {
-  fill(el, h("h2", {}, "Machine ", h("a", { href: "#/machine", class: "more" }, "more")), (now.status?.nodes ?? []).map((n) => {
+  fill(el, h("h2", {}, "Machine ", h("a", { href: "#/machines", class: "more" }, "more")), (now.status?.nodes ?? []).map((n) => {
     const m = u?.nodes.find((x) => x.name === n.name), last = (k) => column(m.points, k).at(-1)?.[1];
     return h("div", { class: "card" }, h("div", {}, sign(n.connected ? "ok" : "bad", n.connected ? "connected" : "not connected"), h("b", {}, n.name), h("span", { class: "dim" }, n.platform)),
       m?.points.at.length ? [meter("CPU", last("cpu"), m.cpuMax, cpus), meter("Memory", last("memory"), m.memoryMax, bytes), meter("Disk", last("disk"), m.diskMax, bytes)] : h("p", { class: "dim" }, "Not measured yet"));

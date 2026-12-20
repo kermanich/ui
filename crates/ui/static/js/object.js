@@ -6,16 +6,21 @@ import { entry } from "./overview.js";
 import { find, key, label as labelOf, look, now, word } from "./store.js";
 import { logs } from "./logs.js";
 import { terminal } from "./terminal.js";
+import { networkTab } from "./network.js";
+import { guard } from "./rights.js";
+import { claim, rolloutTab } from "./rollouts.js";
+import { runsTab, start } from "./runs.js";
 
 // Times in a status are milliseconds. People read dates.
 const dates = (v) => (Array.isArray(v) ? v.map(dates) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /(At|since)$/i.test(k) && x > 1e12 ? stamp(x) : dates(x)])) : v);
 const RUNS = new Set(["Service", "Job", "Postgres"]);
+const FLOWS = new Set(["Workflow", "Promotion"]);
 export function object(el, first) {
   let q = first, ns = q.get("ns") ?? "", label = q.get("label") ?? "", tab = q.get("tab") ?? "", data = null, view = null, gone = false, timer = 0, stale = false, last = "";
   const kind = label.split("/")[0];
   const top = h("div", { class: "head" }), tabs = h("div", { class: "tabs", role: "tablist" }), body = h("div", { class: "body" });
   fill(el, top, tabs, body);
-  const TABS = [["", "State"], ...(RUNS.has(kind) ? [["logs", "Logs"], ["terminal", "Terminal"]] : []), ["history", "History"], ["spec", "Description"]];
+  const TABS = [["", "State"], ...(kind === "Service" ? [["rollout", "Rollout"]] : []), ...(FLOWS.has(kind) ? [["runs", "Runs"]] : []), ...(RUNS.has(kind) ? [["logs", "Logs"], ["terminal", "Terminal"], ["network", "Network"]] : []), ["history", "History"], ["spec", "Description"]];
 
   const head = () => {
     const o = find(ns, label), d = data;
@@ -23,10 +28,12 @@ export function object(el, first) {
     const imported = d?.object.spec?.source?.import, retiring = o?.state === "Retiring";
     fill(top, h("div", { class: "title" }, h("h1", {}, o ? sign(look(o), word(o), true) : null, label), o ? h("span", { class: `st ${look(o)}` }, word(o)) : null, h("span", { class: "dim" }, ns)),
       h("div", { class: "buttons" },
-        kind === "Job" && !retiring ? h("button", { class: "main", on: { click: run } }, "Run") : null,
-        kind === "Secret" && imported ? h("button", { class: "main", on: { click: secret } }, "Set a value") : null,
-        retiring ? act("Take the delete back", async () => { await change("undelete", { ns, label }); load(); }, { class: "main" }) : null,
-        ops.map((x) => h("button", { on: { click: () => operate(x) } }, x.name)),
+        kind === "Job" && !retiring ? guard(h("button", { class: "main", on: { click: run } }, "Run"), "developer", ns) : null,
+        kind === "Workflow" && !retiring && d ? guard(h("button", { class: "main", on: { click: () => start(ns, label, d.object.spec) } }, "Start"), "developer", ns) : null,
+        kind === "Secret" && imported ? guard(h("button", { class: "main", on: { click: secret } }, "Set a value"), "operator", ns) : null,
+        retiring ? guard(act("Take the delete back", async () => { await change("undelete", { ns, label }); load(); }, { class: "main" }), "developer", ns) : null,
+        ops.map((x) => guard(h("button", { on: { click: () => operate(x) } }, x.name), "operator", ns)),
+        o && !retiring && kind !== "Service" ? guard(h("button", { on: { click: () => claim(ns, label, load, FLOWS.has(kind) ? ["Pause"] : ["Freeze", "Hold"]) } }, "Hold…"), "operator", ns) : null,
         d?.object.origin.file && !d.object.owner ? h("a", { class: "button", href: edit() }, "Change") : null));
     fill(tabs, TABS.map(([k, t]) => h("a", { role: "tab", "aria-selected": String(tab === k), href: `#/object?${new URLSearchParams({ ns, label, ...(k ? { tab: k } : {}) })}` }, t)));
   };
@@ -52,7 +59,7 @@ export function object(el, first) {
   const open = () => {
     view?.leave?.();
     fill(body, data ? null : loading());
-    const make = { "": state, logs: () => logs(body, ns, label, q, () => data), terminal: () => terminal(body, ns, label, q, () => data), history, spec }[tab] ?? state;
+    const make = { "": state, rollout: () => rolloutTab(body, ns, label), runs: () => runsTab(body, ns, label), network: () => networkTab(body, ns, label), logs: () => logs(body, ns, label, q, () => data), terminal: () => terminal(body, ns, label, q, () => data), history, spec }[tab] ?? state;
     view = make();
     if (data) view?.data?.();
   };

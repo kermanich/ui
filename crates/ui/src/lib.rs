@@ -5,6 +5,7 @@ pub mod change;
 pub mod config;
 pub mod json;
 pub mod live;
+pub mod more;
 pub mod session;
 pub mod streams;
 pub mod web;

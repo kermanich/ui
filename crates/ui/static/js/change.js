@@ -1,5 +1,6 @@
 // Changing files. A draft lives in this browser only. The server is asked what it would do, and the one
 // thing that is ever written is a commit. What follows is the work of Git sync.
+import { pulls } from "./pulls.js";
 import { ask, change as send } from "./api.js";
 import { act, count, empty, fault, fill, flat, h, link, loading, short, sign, ticks, toast, when } from "./dom.js";
 import { plan } from "./plan.js";
@@ -313,7 +314,8 @@ export function commits(el, q) {
       fill(out, h("ul", { class: "errors" }, c.files.map((f) => h("li", {}, h("code", {}, f)))), x.code === "NotAllowed" ? h("p", { class: "dim" }, "To show the content, this console needs its own copy of the repository: name it under commits in ui.yaml.") : fault(x));
     }
   };
-  fill(el, h("h1", {}, "Changes"), box);
+  const open = h("div"), p = pulls(open);
+  fill(el, h("h1", {}, "Changes"), open, box);
   load();
-  return { title: "Changes", update: load };
+  return { title: "Changes", update: load, leave: p.leave };
 }

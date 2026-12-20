@@ -3,13 +3,17 @@ import { ask, onSignedOut, signIn, signedOut, token } from "./api.js";
 import { act, ago, count, dialog, fill, forget, h, sign, toast, when } from "./dom.js";
 import { connect, disconnect, label, listen, look, now, problems } from "./store.js";
 import { overview } from "./overview.js";
-import { activity, machine, objects } from "./lists.js";
+import { activity, objects } from "./lists.js";
+import { cloud } from "./cloud.js";
+import { decide } from "./decide.js";
+import { machines } from "./machines.js";
+import { learn, role, roles } from "./rights.js";
+import { rollouts } from "./rollouts.js";
 import { object } from "./object.js";
-import { decide } from "./plan.js";
 import { change, commits, followed } from "./change.js";
 
-const PAGES = { "": overview, objects, object, change, commits, follow: followed, activity, machine, decide };
-const NAV = [["", "Overview", "o"], ["objects", "Objects", "b"], ["commits", "Changes", "c"], ["activity", "Activity", "a"], ["machine", "Machine", "m"]];
+const PAGES = { "": overview, objects, object, change, commits, follow: followed, activity, rollouts, machines, machine: machines, cloud, decide };
+const NAV = [["", "Overview", "o"], ["objects", "Objects", "b"], ["commits", "Changes", "c"], ["rollouts", "Rollouts", "r"], ["machines", "Machines", "m"], ["cloud", "Clouds", "l"], ["activity", "Activity", "a"]];
 
 const main = h("main", { id: "main", tabindex: "-1" });
 const state = h("div", { class: "state", role: "status" });
@@ -117,8 +121,16 @@ async function help() {
     NAV.map(([, t, k]) => row(`g ${k}`, t.toLowerCase())), row("j k", "down and up in a list"), row("Enter", "open"), row("Esc", "close, or leave a field"), row("?", "this window")),
     who, h("div", { class: "buttons" }, act("Sign out", async () => { await ask("logout").catch(() => {}); d.close(); signedOut(); })));
   const s = await ask("session").catch(() => null);
-  if (s) fill(who, `You are ${s.person}. The audit log shows you as “${s.person} (ui)”. This session ends in ${Math.round(s.seconds / 360) / 10} h at the latest.`);
+  if (s) fill(who, `You are ${s.person}. The audit log shows you as “${s.person} (ui)”. This session ends in ${Math.round(s.seconds / 360) / 10} h at the latest. `, rights());
 }
+function rights() {
+  const l = roles();
+  if (!l) return "";
+  if (role("/") === "everything") return "You may do everything: there are no roles yet, or you are root.";
+  return l.length ? `Your roles: ${l.map((r) => `${r.role} in ${r.namespace}`).join(", ")}.` : "You have no role, so you may only look.";
+}
+// Roles change rarely. The core asks again at every request, so an old answer only explains badly.
+setInterval(() => { if (token() && now.online) learn(); }, 60000);
 let g = 0;
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -160,6 +172,8 @@ async function enter(code) {
 }
 async function start() {
   connect();
+  // Asked first, so that no button is drawn as allowed and refused a moment later.
+  await learn();
   go();
   try { fill(person, (await ask("session")).person); } catch { /* signed out, or offline: shown elsewhere */ }
 }

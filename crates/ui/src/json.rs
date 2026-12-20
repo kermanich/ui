@@ -1,4 +1,5 @@
 //! What the browser gets. Everything in here is text for `textContent`; nothing is markup.
+use crate::more;
 use kermanich_model::definition::{BUILD, Definition, Loss};
 use kermanich_model::{Answer, Field, Object, PlanLine, State, Type, Value, plan::Certainty};
 use kermanich_proto::{Fault, client::*};
@@ -87,7 +88,10 @@ fn line(l: &PlanLine) -> Json {
 }
 pub fn operation(o: &Operation) -> Json {
     json!({"id": o.id, "object": o.object, "step": o.step, "planHash": o.plan_hash, "loses": o.loses,
-        "state": o.state, "question": o.question, "answers": o.answers})
+        "state": o.state, "question": o.question, "answers": o.answers,
+        "phase": format!("{:?}", o.details.phase), "name": o.details.name, "result": o.details.result,
+        "asked": more::asked(&o.details.asked), "created": o.details.created, "ended": o.details.ended,
+        "expires": o.details.expires, "signedBy": o.details.signed_by})
 }
 pub fn plan(p: &Plan) -> Json {
     json!({"hash": p.hash, "target": p.target, "lines": p.lines.iter().map(line).collect::<Json>(),

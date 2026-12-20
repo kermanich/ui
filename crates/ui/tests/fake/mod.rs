@@ -1,5 +1,6 @@
 //! A core that answers what a test wants. It speaks the real protocol on a real socket.
 #![allow(dead_code)]
+pub mod pages;
 use kermanich_model::{Action, Answer, Id, PlanLine, State, Value, definition::Loss};
 use kermanich_proto::{
     Fault,
@@ -30,6 +31,9 @@ pub struct Core {
     /// Goes into plans, as if the installation had changed.
     pub salt: AtomicUsize,
     pub plan_lines: AtomicUsize,
+    /// Takes questions about the status and never answers, as a program that hangs.
+    pub hangs: std::sync::atomic::AtomicBool,
+    pub grants: Mutex<Vec<kermanich_proto::cluster::GrantView>>,
 }
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git").arg("-C").arg(dir).args(args).output().expect("git");
@@ -132,6 +136,12 @@ impl Core {
                     (last, first) = (all, false);
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+            }
+            Request::Status if self.hangs.load(Ordering::SeqCst) => {
+                while self.hangs.load(Ordering::SeqCst) {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                Err(Fault::new("Late", "too late"))
             }
             Request::Status => {
                 let n = self.objects.lock().unwrap().len() as i64;
@@ -288,7 +298,8 @@ impl Core {
             }
             Request::Usage { .. } => Ok(Reply::Usage(Usage::default())),
             Request::Activity { .. } | Request::History { .. } => Ok(Reply::History(vec![])),
-            _ => Err(Fault::new("NotFound", "the test core does not do this")),
+            q => pages::answer(&q, &self.grants.lock().unwrap().clone(), &note)
+                .unwrap_or_else(|| Err(Fault::new("NotFound", "the test core does not do this"))),
         }
     }
 }

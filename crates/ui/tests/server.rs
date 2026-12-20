@@ -213,6 +213,94 @@ async fn a_loss_needs_a_signature_for_what_was_shown() {
 }
 
 #[tokio::test]
+async fn pages_of_rollouts_machines_and_clouds() {
+    use kermanich_proto::cluster::{GrantView, Role};
+    let w = world("pages", "").await;
+    let token = w.sign_in("alice").await;
+    let at = json!({"ns": "/shop", "label": "Service/shop"});
+    let reads = ["rollouts", "versions", "workflows", "operations", "approvers", "nodes", "members", "cloud"];
+    for what in reads.into_iter().chain(["network", "rights", "pulls"]) {
+        assert_eq!(w.ask(what, "", at.clone()).await.0, 401, "{what} without a session");
+        assert_eq!(w.ask(what, &token, at.clone()).await.0, 200, "{what}");
+    }
+    assert!(w.core.done.lock().unwrap().is_empty(), "reading carries no name and changes nothing");
+
+    // A number that is not known stays unknown, and text stays text.
+    let (_, r) = w.ask("rollouts", &token, at.clone()).await;
+    let new = &r[0]["versions"][0]["checks"];
+    assert_eq!((&new[0]["answer"]["value"], &new[2]["answer"]["value"]), (&json!(2100), &Json::Null));
+    assert_eq!(r[0]["says"], fake::pages::X);
+    // Numbers of members are larger than a browser can count.
+    let (_, m) = w.ask("members", &token, json!({})).await;
+    assert_eq!(m[0]["id"], u64::MAX.to_string());
+
+    // Whatever changes something carries the name of the person.
+    let with = |more: Json| {
+        let mut j = at.clone();
+        j.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        j
+    };
+    let node = |more: Json| {
+        with(json!({"name": "n4", "reason": "new disk", "hours": 2, "boot": "b1"})).as_object().map(|o| {
+            let mut o = o.clone();
+            o.extend(more.as_object().unwrap().clone());
+            Json::from(o)
+        })
+    };
+    let changes = [
+        (
+            "claim",
+            with(json!({"kind": "Freeze", "hours": 1, "reason": "sale"})),
+            "claim Service/shop Freeze 0 3600000 sale",
+        ),
+        ("rollout", with(json!({"order": "skip", "reason": "known"})), "rollout Service/shop Skip known"),
+        ("cancel", json!({"id": "op-1"}), "cancel op-1"),
+        ("start", json!({"ns": "/shop", "label": "release", "inputs": {"a": "b"}}), "start release"),
+        ("node-drain", node(json!({})).unwrap(), "drain n4 7200000 new disk"),
+        ("node-dead", node(json!({})).unwrap(), "dead n4 b1 new disk"),
+        ("node-accept", node(json!({"fingerprint": "SHA256:1"})).unwrap(), "accept n4 SHA256:1"),
+        ("node-add", node(json!({})).unwrap(), "token for n4"),
+        ("cloud-doctor", json!({}), "doctor"),
+    ];
+    for (what, body, want) in changes {
+        assert_eq!(w.ask(what, "", body.clone()).await.0, 401, "{what} without a session");
+        let (code, j) = w.ask(what, &token, body).await;
+        assert_eq!(code, 200, "{what}: {j}");
+        let last = w.core.done.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(last.starts_with(&format!("alice: {want}")), "{what}: {last}");
+    }
+    // Half an order is none.
+    let n = w.core.done.lock().unwrap().len();
+    for (what, body) in [
+        ("rollout", with(json!({"order": "skip", "reason": " "}))),
+        ("rollout", with(json!({"order": "other", "reason": "x"}))),
+        ("claim", with(json!({"kind": "Freeze"}))),
+        ("claim", with(json!({"kind": "Freeze", "hours": -1}))),
+        ("claim", with(json!({"kind": "Nothing", "hours": 1}))),
+        ("node-drain", json!({"name": "n4"})),
+        ("node-dead", json!({"name": "n4"})),
+        ("node-accept", json!({"name": "n4"})),
+    ] {
+        assert_ne!(w.ask(what, &token, body.clone()).await.0, 200, "{what} {body}");
+    }
+    assert_eq!(w.core.done.lock().unwrap().len(), n);
+
+    // Roles: without any, everybody may do everything. With some, only one's own count.
+    assert_eq!(w.ask("rights", &token, json!({})).await.1["open"], true);
+    let grant = |person: &str, role| GrantView {
+        person: person.into(),
+        namespace: "/shop".into(),
+        role,
+        by: "root".into(),
+        since: 1,
+    };
+    *w.core.grants.lock().unwrap() = vec![grant("bob", Role::Owner), grant("alice", Role::Viewer)];
+    let (_, r) = w.ask("rights", &token, json!({})).await;
+    assert_eq!((&r["open"], r["grants"].as_array().unwrap().len()), (&json!(false), 1));
+    assert_eq!(r["grants"][0]["role"], "viewer");
+}
+
+#[tokio::test]
 async fn logs_and_names_arrive_as_text_in_json() {
     let w = world("logs", "").await;
     let token = w.sign_in("alice").await;
@@ -248,6 +336,29 @@ async fn pictures_stay_when_the_core_goes() {
     assert!(again.ask(&kermanich_proto::client::Request::Status).await.is_err());
     let (code, j) = w.ask("usage", &token, json!({})).await;
     assert_eq!((code, j["code"].as_str()), (503, Some("Unreachable")));
+}
+
+#[tokio::test]
+async fn a_core_that_hangs_is_not_called_well() {
+    let w = world("hangs", "").await;
+    let token = w.sign_in("alice").await;
+    let mut s = w.open("live", json!({"token": token})).await;
+    let mut until_up = async |up: bool| {
+        loop {
+            let Message::Text(t) = s.next().await.unwrap().unwrap() else { continue };
+            let j: Json = serde_json::from_str(&t).unwrap();
+            if j["t"] == "core" && j["up"] == up {
+                return j;
+            }
+        }
+    };
+    let long = Duration::from_secs(40);
+    tokio::time::timeout(long, until_up(true)).await.unwrap();
+    w.core.hangs.store(true, Ordering::SeqCst);
+    let j = tokio::time::timeout(long, until_up(false)).await.expect("it is noticed");
+    assert_eq!(j["why"]["code"], "Silent");
+    w.core.hangs.store(false, Ordering::SeqCst);
+    tokio::time::timeout(long, until_up(true)).await.expect("it comes back");
 }
 
 #[tokio::test]

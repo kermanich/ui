@@ -1,5 +1,5 @@
 //! What pages ask for. Each name is one question to the core or to `change`, and the answer as JSON.
-use crate::{Console, change, json, session::Session, web::No};
+use crate::{Console, change, json, more, session::Session, web::No};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use kermanich_proto::{
     Fault,
@@ -158,7 +158,10 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
         "commit" => change::commit(c, &s.person, j).await?,
         "show" => change::show(c, j).await?,
         "revert" => change::revert(c, j).await?,
-        _ => return Err(Fault::new("NotFound", "there is no such question").into()),
+        _ => match more::call(c, s, what, j).await {
+            Some(r) => r?,
+            None => return Err(Fault::new("NotFound", "there is no such question").into()),
+        },
     })
 }
 fn history(r: Reply) -> Result<Json, No> {

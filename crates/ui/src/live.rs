@@ -20,6 +20,8 @@ use tokio::{
 
 pub type Message = Arc<str>;
 const AT_ONCE: usize = 1000;
+/// A core that hangs keeps its connections open. Only a question without an answer shows it.
+pub const LATE: Duration = Duration::from_secs(10);
 
 pub fn now_ms() -> u64 {
     SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64)
@@ -38,7 +40,9 @@ struct Picture {
     /// The first complete list has arrived.
     known: bool,
     up: bool,
-    /// When `up` last changed.
+    /// It is connected, and does not answer.
+    mute: bool,
+    /// When one of these last changed.
     since: u64,
     why: Option<Fault>,
     status: Option<Json>,
@@ -46,7 +50,7 @@ struct Picture {
 }
 impl Picture {
     fn core(&self) -> Message {
-        json!({"t": "core", "up": self.up, "known": self.known, "since": self.since, "at": self.status_at,
+        json!({"t": "core", "up": self.up && !self.mute, "known": self.known, "since": self.since, "at": self.status_at,
             "why": self.why.as_ref().map(json::fault)})
         .to_string()
         .into()
@@ -98,7 +102,8 @@ impl Live {
         wire::call(&self.socket, q).await
     }
     pub fn up(&self) -> bool {
-        self.all.lock().unwrap().up
+        let p = self.all.lock().unwrap();
+        p.up && !p.mute
     }
     pub fn installation(&self) -> Option<String> {
         let p = self.all.lock().unwrap();
@@ -114,7 +119,7 @@ impl Live {
             {
                 let mut p = self.all.lock().unwrap();
                 if p.up {
-                    (p.up, p.since) = (false, now_ms());
+                    (p.up, p.mute, p.since) = (false, false, now_ms());
                 }
                 if p.why.as_ref() != Some(&why) {
                     p.why = Some(why);
@@ -192,11 +197,21 @@ impl Live {
                 () = self.poke.notified() => {}
                 () = tokio::time::sleep(Duration::from_secs(5)) => {}
             }
-            if self.news.receiver_count() == 0 || !self.up() {
+            if self.news.receiver_count() == 0 || !self.all.lock().unwrap().up {
                 continue;
             }
             let begin = Instant::now();
-            if let Ok(Reply::Status(v)) = self.ask(&Request::Status).await {
+            let answer = tokio::time::timeout(LATE, self.ask(&Request::Status)).await;
+            let late = answer.is_err();
+            {
+                let mut p = self.all.lock().unwrap();
+                if p.up && p.mute != late {
+                    let why = || Fault::new("Silent", "it is connected, but has not answered for 10 s");
+                    (p.mute, p.since, p.why) = (late, now_ms(), late.then(why));
+                    let _ = self.news.send(p.core());
+                }
+            }
+            if let Ok(Ok(Reply::Status(v))) = answer {
                 let new = json::of(&v);
                 let mut p = self.all.lock().unwrap();
                 p.status_at = now_ms();
@@ -205,7 +220,9 @@ impl Live {
                 let m = if same { Some(p.core()) } else { p.status() };
                 let _ = m.map(|m| self.news.send(m));
             }
-            tokio::time::sleep((begin.elapsed() * 5).max(Duration::from_secs(1))).await;
+            // Slow means busy, and gets a rest. Silence is asked again soon, to see its end.
+            let rest = if late { Duration::ZERO } else { begin.elapsed() * 5 };
+            tokio::time::sleep(rest.max(Duration::from_secs(1))).await;
         }
     }
 }
