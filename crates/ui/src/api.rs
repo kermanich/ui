@@ -1,7 +1,9 @@
 //! What pages ask for. Each name is one question to the core or to `change`, and the answer as JSON.
 use crate::{Console, change, json, session::Session, web::No};
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use kermanich_proto::{
     Fault,
+    approval::Content,
     client::{Reply, Request},
     secrets::Hidden,
 };
@@ -90,18 +92,26 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
             Reply::Text(t) => json!({"text": t}),
             _ => return Err(unexpected()),
         },
-        "allow" => {
-            // The same two checks as on the command line: the name typed by a person, and the plan that
-            // this person has seen. The core refuses when the plan is another one by now.
-            let (id, plan_hash) = (text(j, "id")?, text(j, "planHash")?);
-            let Reply::Operation(o) = ask(Request::Operation { id: id.clone() }).await? else {
-                return Err(unexpected());
-            };
-            if text(j, "typed")?.trim() != o.object {
-                let why = "the name that was typed is another one. Nothing was changed";
-                return Err(Fault::new("NotConfirmed", why).into());
+        // The bytes to sign, for `kermanich sign` on the machine with the key. What the page shows is
+        // decoded from them as well, and the person sees it again there.
+        "approval" => match ask(Request::Approval { id: text(j, "id")? }).await? {
+            Reply::Approval(b) => {
+                let c = Content::decode(&b).map_err(|e| Fault::new("Protocol", e))?;
+                let lost = c
+                    .lost
+                    .iter()
+                    .map(|l| json!({"object": format!("{}/{}", l.kind, l.name), "what": l.what}));
+                json!({"content": BASE64_URL_SAFE_NO_PAD.encode(&b), "lost": lost.collect::<Json>(),
+                    "until": c.not_after})
             }
-            act(Request::Allow { id, plan_hash }).await?
+            _ => return Err(unexpected()),
+        },
+        // This console cannot permit anything by itself: only the signature counts.
+        "approve" => {
+            let content = BASE64_URL_SAFE_NO_PAD.decode(text(j, "content")?.trim());
+            let content =
+                content.map_err(|_| Fault::new("BadRequest", "this is not what was to be signed"))?;
+            act(Request::Approve { content, signature: text(j, "signature")? }).await?
         }
         "answer" => act(Request::Answer { question: text(j, "id")?, choice: text(j, "choice")? }).await?,
         "operate" => {

@@ -191,17 +191,19 @@ async fn who_is_kept_out() {
 }
 
 #[tokio::test]
-async fn a_loss_needs_the_name_and_the_plan_that_was_shown() {
+async fn a_loss_needs_a_signature_for_what_was_shown() {
     let w = world("loss", "").await;
     let token = w.sign_in("alice").await;
-    let allow = |hash: &str, typed: &str| json!({"id": "op-1", "planHash": hash, "typed": typed});
-    let (code, j) = w.ask("allow", &token, allow("h1", "Volume/other")).await;
-    assert_eq!((code, j["code"].as_str()), (422, Some("NotConfirmed")));
-    let (code, j) = w.ask("allow", &token, allow("h0", "Volume/uploads")).await;
-    assert_eq!((code, j["code"].as_str()), (409, Some("Outdated")));
+    assert_eq!(w.ask("allow", &token, json!({"id": "op-1", "planHash": "h1"})).await.0, 404);
+    let (code, j) = w.ask("approval", &token, json!({"id": "op-1"})).await;
+    assert_eq!((code, j["lost"][0]["object"].as_str()), (200, Some("Volume/uploads")));
+    let approve = |content: &str, signature: &str| json!({"content": content, "signature": signature});
+    let content = j["content"].as_str().unwrap().to_owned();
+    assert_ne!(w.ask("approve", &token, approve("***", "signed")).await.0, 200);
+    assert_ne!(w.ask("approve", &token, approve(&content, "wrong")).await.0, 200);
     assert!(w.core.done.lock().unwrap().is_empty());
-    assert_eq!(w.ask("allow", &token, allow("h1", "Volume/uploads")).await.0, 200);
-    assert_eq!(*w.core.done.lock().unwrap(), ["alice: allow op-1"]);
+    assert_eq!(w.ask("approve", &token, approve(&content, "signed")).await.0, 200);
+    assert_eq!(*w.core.done.lock().unwrap(), ["alice: approve op-1"]);
     assert_eq!(w.ask("answer", &token, json!({"id": "q-1", "choice": "keep"})).await.0, 200);
     assert_eq!(w.core.done.lock().unwrap().last().unwrap(), "alice: answer q-1 keep");
     // A secret goes in and does not come back.

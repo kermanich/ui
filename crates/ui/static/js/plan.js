@@ -71,18 +71,23 @@ export function decide(el, q) {
         h("p", { class: "dim" }, "The same on the command line: ", h("code", {}, `kermanich answer ${id} <choice>`)));
     }
     if (o.state === "Permitted") return fill(el, top, h("p", {}, "This is permitted already. The permit holds for one hour."));
-    const typed = h("input", { "aria-label": `Type ${o.object}`, placeholder: o.object, spellcheck: "false", autocomplete: "off", on: { input: () => { go.disabled = typed.value.trim() !== o.object; } } });
+    let a;
+    try { a = await ask("approval", { id }); } catch (e) { return fill(el, top, h("ul", { class: "loses big" }, o.loses.map((l) => h("li", {}, l))), fault(e, load)); }
+    const command = `kermanich sign ${a.content}`;
+    const signature = h("textarea", { rows: 7, "aria-label": "Signature", placeholder: "-----BEGIN SSH SIGNATURE-----", spellcheck: "false", autocomplete: "off", on: { input: () => { go.disabled = !/BEGIN SSH SIGNATURE[^]+END SSH SIGNATURE/.test(signature.value); } } });
     const go = act("Permit the loss", async () => {
-      try { await change("allow", { id, planHash: o.planHash, typed: typed.value }); } catch (e) {
-        if (e.code === "Outdated") return fill(el, top, fault({ text: "The plan has changed while you looked. Nothing was permitted.", fix: "Look at it again" }, load));
+      try { await change("approve", { content: a.content, signature: signature.value }); } catch (e) {
+        if (/plan has changed|not valid now|not the same/.test(e.text ?? "")) return fill(el, top, fault({ text: "The plan has changed while you looked. Nothing was permitted.", fix: "Look at it again, and sign again" }, load));
         throw e;
       }
       away();
     }, { class: "danger", disabled: true });
-    fill(el, top, h("div", { class: "card bad" }, h("p", {}, "The step ", h("b", {}, o.step), " loses:"), h("ul", { class: "loses big" }, (o.loses.length ? o.loses : ["It does not say what is lost, so count on everything"]).map((l) => h("li", {}, l)))),
-      h("p", {}, "Nothing happens as long as nobody permits it. ", o.step === "delete" || o.step === "destroy" ? "If this delete is a mistake, take it back on the page of the object or put the object back into its files." : null),
-      h("label", { class: "confirm" }, h("span", {}, "To permit it, type ", h("code", {}, o.object)), typed), h("div", { class: "buttons" }, go, h("a", { class: "button", href: "#/" }, "Leave it as it is")),
-      h("p", { class: "dim" }, "The permit is for exactly this plan, ", h("code", {}, o.planHash.slice(0, 12)), ", and holds for one hour. If the plan becomes another one, it must be permitted again. The audit log keeps your name."));
+    fill(el, top, h("div", { class: "card bad" }, h("p", {}, "The step ", h("b", {}, o.step), " loses:"), h("ul", { class: "loses big" }, (a.lost.length ? a.lost.map((l) => `${l.object}: ${l.what}`) : ["It does not say what is lost, so count on everything"]).map((l) => h("li", {}, l)))),
+      h("p", {}, "Nothing happens as long as nobody signs it. ", o.step === "delete" || o.step === "destroy" ? "If this delete is a mistake, take it back on the page of the object or put the object back into its files." : null),
+      h("ol", {}, h("li", {}, "On the machine with your key, run this. It shows again what is lost, and prints a signature:", h("pre", { class: "command" }, command), act("Copy the command", () => navigator.clipboard.writeText(command))),
+        h("li", {}, h("label", {}, "Put the signature here:", signature))),
+      h("div", { class: "buttons" }, go, h("a", { class: "button", href: "#/" }, "Leave it as it is")),
+      h("p", { class: "dim" }, "On the server itself: ", h("code", {}, `kermanich approve ${id}`), ". A signature is for exactly this plan, ", h("code", {}, o.planHash.slice(0, 12)), ", counts once, and permits the step for one hour. The audit log keeps your name."));
   };
   const away = () => { done = true; location.hash = "#/"; };
   load();

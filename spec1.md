@@ -38,12 +38,12 @@ The console writes **commits**, never state. The request `Apply` does not exist 
 
 **Who it is from.** The author is the person, with name and address from `people` in `ui.yaml`. The committer is `kermanich console`. A login without an entry commits as `<login>@<installation>.invalid`, an address that can belong to nobody. The author line of a commit is a claim, as always in Git. What can be trusted is the credential that the push used, which belongs to the console, and the audit log of the core. *Signed commits* were considered: a signature by the console would prove only that the console wrote the commit, and a signature by the person needs the person's key, which must not be on the server. Teams that require signatures use the new branch and sign the merge.
 
-**Loss is not decided by a commit.** A commit that deletes a disk is planned with "loses data", is applied, and then waits for `allow` like any other.
+**Loss is not decided by a commit.** A commit that deletes a disk is planned with "loses data", is applied, and then waits for a signature like any other.
 
 ## 3. Loss
 
 - The page shows the loss exactly as the core states it, for one step of one object.
-- The button is dead until the name of the object has been typed. The server checks the name again.
+- The console cannot permit a loss. The page shows what is lost and a command, `kermanich sign …`, for the machine with the person's key. That command shows the loss again, decoded from the bytes that it signs. The page takes the signature and the core checks it (since build 2; build 1 asked for the typed name).
 - The permission is for the `plan_hash` on the screen. If the plan has changed, the core refuses.
 - Enter does not confirm, and no keyboard shortcut leads to this button.
 - What can be undone says so, and for how long. `undelete` is on the page of the object.

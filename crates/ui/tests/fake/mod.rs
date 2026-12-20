@@ -3,6 +3,7 @@
 use kermanich_model::{Action, Answer, Id, PlanLine, State, Value, definition::Loss};
 use kermanich_proto::{
     Fault,
+    approval::{Content, Lost},
     client::*,
     node::SessionEvent,
     wire::{self, Early},
@@ -153,11 +154,28 @@ impl Core {
                 ])))
             }
             Request::Operation { .. } => Ok(Reply::Operation(Box::new(self.operation()))),
-            Request::Allow { id, plan_hash } => {
-                if plan_hash != *self.plan_hash.lock().unwrap() {
-                    return Err(Fault::new("Outdated", "the plan has changed"));
+            Request::Approval { id } => Ok(Reply::Approval(
+                Content {
+                    installation: "i".into(),
+                    operation: id,
+                    plan_hash: self.plan_hash.lock().unwrap().clone(),
+                    lost: vec![Lost {
+                        object: Id::from_parts(1, 1),
+                        kind: "Volume".into(),
+                        name: "uploads".into(),
+                        what: "everything on the disk. There will be no backup".into(),
+                    }],
+                    not_before: 1,
+                    not_after: 2,
                 }
-                note(&format!("allow {id}"));
+                .encode(),
+            )),
+            Request::Approve { content, signature } => {
+                let c = Content::decode(&content).unwrap();
+                if c.plan_hash != *self.plan_hash.lock().unwrap() || signature != "signed" {
+                    return Err(Fault::new("NotApproved", "this signature does not fit"));
+                }
+                note(&format!("approve {}", c.operation));
                 done("permitted")
             }
             Request::Answer { question, choice } => {

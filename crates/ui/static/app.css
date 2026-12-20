@@ -133,3 +133,4 @@ dialog { border: 1px solid var(--edge); border-radius: 10px; padding: 0; backgro
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 @media (forced-colors: active) { .chip.on, nav a[aria-current] { outline: 2px solid; } }
+pre.command { white-space: pre-wrap; word-break: break-all; background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 8px 10px; max-height: 12em; overflow: auto; }
