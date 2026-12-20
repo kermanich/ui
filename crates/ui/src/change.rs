@@ -3,6 +3,7 @@
 //!
 //! A commit stands on the commit that was planned, and the plan is made again right before it. If
 //! either has changed, nothing is written and the person looks again.
+use crate::live::LATE;
 use crate::{Console, config::Writable, json, web::No};
 use kermanich_file::{Files, Read, edit};
 use kermanich_gitsync::git::{Entry, Failed, HEAD, Mirror, is_commit};
@@ -10,6 +11,7 @@ use kermanich_model::Value;
 use kermanich_proto::{
     Fault,
     client::{Commit, Reply, Request, Source, SourceTarget},
+    look::{Question, Told},
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -151,26 +153,50 @@ fn moved(branch: &str) -> No {
         .into()
 }
 
-pub async fn plan(c: &Console, j: &Json) -> Result<Json> {
+pub async fn plan(c: &Console, person: &str, j: &Json) -> Result<Json> {
     let d = draft(j)?;
     let (s, files) = drafted(c, &d).await?;
-    let mut out = plans(c, &d, &s, files).await?;
+    let mut out = plans(c, person, &d, &s, files).await?;
     out["commit"] = s.commit.clone().into();
     out["branch"] = s.branch.clone().into();
     Ok(out)
 }
-/// Plans of every target of this installation that the change reaches. Others are only named.
-async fn plans(c: &Console, d: &Draft, s: &Source, files: Files) -> Result<Json> {
-    let installation = match s.targets.iter().find(|t| t.folder == d.folder) {
-        Some(t) => t.installation.clone(),
-        None => return bad("NotFound", "this target is not in the repository"),
+/// The targets that the change reaches: those of this installation, and all others.
+fn reached<'a>(d: &Draft, s: &'a Source) -> Result<(Vec<&'a SourceTarget>, Vec<&'a SourceTarget>)> {
+    let Some(mine) = s.targets.iter().find(|t| t.folder == d.folder) else {
+        return bad("NotFound", "this target is not in the repository");
     };
+    let hits = |f: &str| d.changes.keys().any(|p| inside(p, f));
     let reached = |t: &&SourceTarget| {
-        let hits = |f: &str| d.changes.keys().any(|p| inside(p, f));
         t.folder == d.folder || hits(&t.folder) || t.packages.iter().any(|p| p.1.is_none() && hits(&p.0))
     };
-    let (mine, others): (Vec<_>, Vec<_>) =
-        s.targets.iter().filter(reached).partition(|t| t.installation == installation);
+    Ok(s.targets.iter().filter(reached).partition(|t| t.installation == mine.installation))
+}
+/// A commit carries the credentials of the console, so the core has to say that this person may deploy.
+/// This is about the targets as they are now. For the files as they will be, the core looks at the role
+/// when it plans them in the name of the person.
+async fn may_deploy(c: &Console, person: &str, d: &Draft, s: &Source) -> Result<()> {
+    let (mine, others) = reached(d, s)?;
+    let mut namespaces: BTreeSet<String> = mine.iter().map(|t| t.namespace.clone()).collect();
+    let known = |p: &str| s.targets.iter().any(|t| p.strip_prefix(&t.folder) == Some("/target.yaml"));
+    // Nobody here knows the roles of another installation, and a new target can name any namespace.
+    let unknown = d.changes.keys().any(|p| p.ends_with("/target.yaml") && !known(p));
+    if unknown || !others.is_empty() || namespaces.remove("") {
+        namespaces.insert("/".into());
+    }
+    let q = Request::Look(Question::MayDeploy { namespaces: namespaces.into_iter().collect() });
+    let q = Console::as_person(person, q);
+    match tokio::time::timeout(LATE, c.live.ask(&q)).await {
+        Ok(Ok(Reply::Look(Told::Allowed))) => Ok(()),
+        Ok(Ok(_)) => bad("Protocol", "the core gave an answer of another kind"),
+        Ok(Err(f)) => Err(f.into()),
+        Err(_) => bad("Unreachable", "the core did not say whether you may do this. Nothing was committed"),
+    }
+}
+/// Plans of every target of this installation that the change reaches. Others are only named.
+/// They are asked for in the name of the person, because planning needs the role for it.
+async fn plans(c: &Console, person: &str, d: &Draft, s: &Source, files: Files) -> Result<Json> {
+    let (mine, others) = reached(d, s)?;
     let mut all = vec![];
     for t in mine {
         let files = if t.folder == d.folder {
@@ -183,12 +209,13 @@ async fn plans(c: &Console, d: &Draft, s: &Source, files: Files) -> Result<Json>
             with_changes(&other, d)
         };
         let q = Request::Plan { files: files.into_iter().collect(), target: t.folder.clone() };
+        let q = Console::as_person(person, q);
         all.push(match c.live.ask(&q).await {
             Ok(Reply::Plan(p)) => {
                 json!({"target": t.folder, "namespace": t.namespace, "plan": json::plan(&p)})
             }
             Ok(_) => return bad("Protocol", "the core gave an answer of another kind"),
-            Err(f) if f.code == "Unreachable" => return Err(f.into()),
+            Err(f) if f.code == "Unreachable" || f.code == "NotAllowed" => return Err(f.into()),
             Err(f) => json!({"target": t.folder, "namespace": t.namespace, "fault": json::fault(&f)}),
         });
     }
@@ -374,7 +401,7 @@ pub async fn commit(c: &Console, person: &str, j: &Json) -> Result<Json> {
         return Err(moved(&s.branch));
     }
     // What is committed is what was seen: the same files on the same commit, with the same plan.
-    let again = plans(c, &d, &s, files).await?;
+    let again = plans(c, person, &d, &s, files).await?;
     let hash = |p: &Json| {
         let of = |v: &Json| v.as_str().unwrap_or_default().to_owned();
         (of(&p["target"]), of(&p["plan"]["hash"]))
@@ -395,6 +422,10 @@ pub async fn commit(c: &Console, person: &str, j: &Json) -> Result<Json> {
     let id = write(c, &m, &d, person, &text).await?;
     let branch = if direct { s.branch.clone() } else { branch_for(person, &subject, &id[..8]) };
     let to = format!("{id}:refs/heads/{branch}");
+    if direct {
+        // As late as possible: nothing can be taken back after the push.
+        may_deploy(c, person, &d, &s).await?;
+    }
     // Never with force. If somebody was faster, the server refuses, and so do hooks and protected branches.
     let pushed = m.run(&["push", "--porcelain", "--", &d.repository, &to], None, PUSH).await;
     if let Err(e) = pushed {

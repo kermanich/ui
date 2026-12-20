@@ -154,7 +154,7 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
         "source" => change::source(c, j).await?,
         "form" => change::form(c, j).await?,
         "edit" => change::edit(c, j).await?,
-        "plan" => change::plan(c, j).await?,
+        "plan" => change::plan(c, &s.person, j).await?,
         "commit" => change::commit(c, &s.person, j).await?,
         "show" => change::show(c, j).await?,
         "revert" => change::revert(c, j).await?,

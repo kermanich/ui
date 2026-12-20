@@ -2,6 +2,7 @@
 mod fake;
 use fake::{Core, brief, git};
 use futures_util::{SinkExt, StreamExt};
+use kermanich_proto::cluster::{GrantView, Role};
 use kermanich_ui::{Console, config, web};
 use serde_json::{Value as Json, json};
 use std::{
@@ -498,6 +499,62 @@ async fn a_field_becomes_a_commit() {
     let (code, _) = commit(&w, &token, body(&w, id, r["changes"].clone()), true).await;
     assert_eq!(code, 200);
     assert_eq!(bare(&w, &["show", &format!("main:{FILE}")]) + "\n", PACKAGE);
+}
+
+/// Alice gets exactly these roles. Bob has one as well, so that roles count at all.
+fn roles(w: &World, of_alice: &[(&str, Role)]) {
+    let one = |person: &str, namespace: &str, role| GrantView {
+        person: person.into(),
+        namespace: namespace.into(),
+        role,
+        by: "root".into(),
+        since: 0,
+    };
+    let mut all = vec![one("bob", "/", Role::Owner)];
+    all.extend(of_alice.iter().map(|(n, r)| one("alice", n, *r)));
+    *w.core.grants.lock().unwrap() = all;
+}
+#[tokio::test]
+async fn nobody_commits_without_the_role() {
+    let (w, head, token) = repository("roles", true).await;
+    const MINE: &str = "targets/dev/new.yaml";
+    const CONFIG: &str = "kind: Config\nname: a\n";
+    let refused = async |what: &str, changes: Json| {
+        let b = body(&w, &head, changes);
+        let (code, r) = commit(&w, &token, b, true).await;
+        assert_eq!((code, r["code"].as_str()), (403, Some("NotAllowed")), "{what}: {r}");
+        assert_eq!(bare(&w, &["rev-parse", "main"]), head, "{what}");
+    };
+    roles(&w, &[]);
+    refused("no role", json!({MINE: CONFIG})).await;
+    roles(&w, &[("/shop", Role::Viewer), ("/ops", Role::Owner)]);
+    refused("may only look", json!({MINE: CONFIG})).await;
+    refused("may only look, and deletes", json!({FILE: null})).await;
+    // The target was in /shop before, whatever the change makes of it.
+    let moved = "kind: Target\nname: dev\nnamespace: /ops\n";
+    refused("takes a target over", json!({"targets/dev/target.yaml": moved})).await;
+
+    roles(&w, &[("/shop", Role::Developer)]);
+    refused("moves its target elsewhere", json!({"targets/dev/target.yaml": moved})).await;
+    let inner = "targets/dev/inner/target.yaml";
+    refused("a new target inside its own", json!({inner: moved, MINE: CONFIG})).await;
+    refused("the target of another installation", json!({FILE: PACKAGE.replace("3", "4")})).await;
+
+    // And what the role allows goes through, so the refusals above say something.
+    let (code, r) = commit(&w, &token, body(&w, &head, json!({MINE: CONFIG})), true).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(bare(&w, &["rev-parse", "main"]), r["commit"].as_str().unwrap());
+}
+#[tokio::test]
+async fn nobody_commits_when_the_core_does_not_say_yes() {
+    let (w, head, token) = repository("unsure", true).await;
+    let changes = json!({FILE: PACKAGE.replace("3", "4")});
+    w.core.unsure.store(true, Ordering::SeqCst);
+    let (code, r) = commit(&w, &token, body(&w, &head, changes.clone()), true).await;
+    assert_ne!(code, 200, "{r}");
+    assert_eq!(bare(&w, &["rev-parse", "main"]), head);
+    w.core.unsure.store(false, Ordering::SeqCst);
+    assert_eq!(commit(&w, &token, body(&w, &head, changes), true).await.0, 200);
 }
 
 #[tokio::test]

@@ -9,4 +9,6 @@
 - **The end of a drain** is not in the answer of the core, so the page cannot count down to it.
 - **Numbers of a version that is going back** are not shown: the core starts a new window then. The number that ended it is in the reason.
 - **A refused connection** is answered when somebody asks about it. Connections that were refused in reality are not listed: nodes do not report them.
+- **A commit straight to the branch** that reaches a target of another installation, or adds a new target, needs the role `developer` in `/` of this one. This core does not know the roles of the other.
+- **A commit to a new branch** needs the role `developer` for the targets of this installation, because planning does. Other installations are not asked: people look at the branch.
 - **Who may approve** is compared by namespace in the page only to explain. The core checks it.

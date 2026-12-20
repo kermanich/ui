@@ -56,15 +56,15 @@ function paint() {
     p === "" && waits ? h("b", { class: "wait", title: `${count(waits, "thing")} waiting for a person` }, waits) : null)));
   const title = page?.title ?? "Overview";
   document.title = `${waits ? `▲${waits} ` : broken ? "■ " : ""}${title} – ${s?.installation ?? "kermanich"}`;
+  // A restart of the core or another leader takes a second or two, and is no news.
+  const lost = now.online && !now.core.up && Date.now() - now.core.since > 2500;
   if (!now.online) fill(state, sign("busy", "connecting"));
-  else if (!now.core.up) fill(state, sign("bad", "core not reachable"));
+  else if (!now.core.up) fill(state, lost ? sign("bad", "core not reachable") : sign("busy", "connecting"));
   else if (!s) fill(state, sign("busy", "loading"));
   else {
     fill(state, h("span", { class: "installation" }, s.installation), waits ? sign("wait", `${waits} for you`) : null, broken ? sign("bad", `${broken} broken`) : null,
       s.settled ? sign("ok", "settled") : sign("busy", "working"));
   }
-  // A restart of the core takes a second, and is no news.
-  const lost = now.online && !now.core.up && Date.now() - now.core.since > 2500;
   const away = !now.online && now.status;
   notice.hidden = !(lost || away);
   if (lost) {

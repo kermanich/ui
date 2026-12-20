@@ -6,6 +6,7 @@ use kermanich_proto::{
     Fault,
     approval::{Content, Lost},
     client::*,
+    look::{Question, Told},
     node::SessionEvent,
     wire::{self, Early},
 };
@@ -31,6 +32,8 @@ pub struct Core {
     /// Goes into plans, as if the installation had changed.
     pub salt: AtomicUsize,
     pub plan_lines: AtomicUsize,
+    /// Has no answer to whether somebody may deploy.
+    pub unsure: std::sync::atomic::AtomicBool,
     /// Takes questions about the status and never answers, as a program that hangs.
     pub hangs: std::sync::atomic::AtomicBool,
     pub grants: Mutex<Vec<kermanich_proto::cluster::GrantView>>,
@@ -78,6 +81,18 @@ impl Core {
             };
             let _ = wire::serve_talk::<Request, Input, Reply, _, _>(l, f).await;
         })
+    }
+    /// As `people.rs` of the core decides it.
+    fn need_developer(&self, who: &str, namespace: &str) -> Result<(), Fault> {
+        let grants = self.grants.lock().unwrap();
+        let covers = |n: &str| n == "/" || namespace == n || namespace.starts_with(&format!("{n}/"));
+        let fine = |g: &kermanich_proto::cluster::GrantView| {
+            g.person == who && covers(&g.namespace) && g.role >= kermanich_proto::cluster::Role::Developer
+        };
+        if grants.is_empty() || grants.iter().any(fine) {
+            return Ok(());
+        }
+        Err(Fault::new("NotAllowed", format!("{who} needs the role `developer` in {namespace}")))
     }
     fn operation(&self) -> Operation {
         Operation {
@@ -265,7 +280,23 @@ impl Core {
                     folder,
                 })))
             }
+            Request::Look(Question::MayDeploy { namespaces }) => {
+                if self.unsure.load(Ordering::SeqCst) {
+                    std::future::pending::<()>().await;
+                }
+                namespaces.iter().try_for_each(|n| self.need_developer(&who, n))?;
+                Ok(Reply::Look(Told::Allowed))
+            }
             Request::Plan { mut files, target } => {
+                let name = format!("{target}/target.yaml");
+                let text =
+                    files.iter().find(|f| f.0 == name).map(|f| String::from_utf8_lossy(&f.1).into_owned());
+                let at = text
+                    .as_deref()
+                    .unwrap_or_default()
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix("namespace: "));
+                self.need_developer(&who, at.unwrap_or("/shop"))?;
                 files.sort();
                 let mut h = Sha256::new();
                 for (n, b) in &files {

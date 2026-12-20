@@ -29,6 +29,7 @@ Status: in work, night of 2026-12-20. Everything in [`spec1.md`](spec1.md) stays
 - **Fingerprints are compared, not clicked away.** The person types the last group of the fingerprint from the machine's screen. The whole fingerprint goes to the core.
 - **Roles explain, the core decides.** Buttons that the role does not allow stay visible, switched off, with the role that is needed. If the page is wrong, the core refuses and its words are shown.
 - **Silence is not health.** A core that hangs keeps its connections open. When a question about the status has no answer for 10 s, the console says that the core is not reachable, from when the picture is, and comes back by itself.
+- **A commit is an order too.** The console writes to Git with its own credentials, so it asks the core in the name of the person before every plan, and once more right before a push to the branch: for the targets as they were, and as they will be. No answer is a no.
 - **Another leader is no news.** The console is connected to one member. While the members elect, the picture stays and says so after 2.5 s.
 
 ## 3. What was added to the protocol
