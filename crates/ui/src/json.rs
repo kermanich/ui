@@ -122,9 +122,13 @@ pub fn usage(u: &Usage) -> Json {
         "copies": u.copies.iter().map(copy).collect::<Json>()})
 }
 
-fn kind_of(t: &Type) -> Json {
-    match t {
-        Type::Any => json!({"is": "any"}),
+/// Descriptions of a cloud can contain themselves, so they end at some depth.
+const DEPTH: u32 = 6;
+fn kind_of(f: &Field, depth: u32) -> Json {
+    match f.shape() {
+        _ if depth == 0 => json!({"is": "any"}),
+        Type::Number => json!({"is": "number"}),
+        Type::Any | Type::Shared(_) => json!({"is": "any"}),
         Type::Bool => json!({"is": "bool"}),
         Type::Int { min, max } => json!({"is": "int", "min": min, "max": max}),
         Type::Text { max } => json!({"is": "text", "max": max}),
@@ -134,17 +138,17 @@ fn kind_of(t: &Type) -> Json {
         Type::Duration => json!({"is": "duration"}),
         Type::Count => json!({"is": "count"}),
         Type::Ref(k) => json!({"is": "ref", "kinds": k}),
-        Type::List(f) => json!({"is": "list", "of": kind_of(&f.ty)}),
-        Type::Map(f) => json!({"is": "map", "of": kind_of(&f.ty)}),
+        Type::List(f) => json!({"is": "list", "of": kind_of(f, depth - 1)}),
+        Type::Map(f) => json!({"is": "map", "of": kind_of(f, depth - 1)}),
         Type::Object(m) => {
             let mut all: Vec<_> = m.iter().filter(|(_, f)| f.since <= BUILD).collect();
             all.sort_by_key(|(_, f)| f.order);
-            json!({"is": "object", "fields": all.iter().map(|(k, f)| field(k, f)).collect::<Json>()})
+            json!({"is": "object", "fields": all.iter().map(|(k, f)| field(k, f, depth - 1)).collect::<Json>()})
         }
     }
 }
-fn field(name: &str, f: &Field) -> Json {
-    let mut j = kind_of(&f.ty);
+fn field(name: &str, f: &Field, depth: u32) -> Json {
+    let mut j = kind_of(f, depth);
     j["name"] = name.into();
     j["about"] = f.about.clone().into();
     j["required"] = f.required.into();
@@ -154,6 +158,6 @@ fn field(name: &str, f: &Field) -> Json {
 }
 pub fn definition(d: &Definition) -> Json {
     let ops = d.operations.iter().filter(|(_, o)| o.since <= BUILD);
-    json!({"about": d.about, "holdsData": d.holds_data, "spec": kind_of(&d.spec.ty),
+    json!({"about": d.about, "holdsData": d.holds_data, "spec": kind_of(&d.spec, DEPTH),
         "operations": ops.map(|(k, o)| json!({"name": k, "loss": loss(&o.loss)})).collect::<Json>()})
 }

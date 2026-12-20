@@ -84,6 +84,7 @@ impl Core {
             state: "Waits".into(),
             question: String::new(),
             answers: vec![],
+            details: Default::default(),
         }
     }
     async fn answer(
@@ -151,7 +152,7 @@ impl Core {
                     ("notes", none()),
                 ])))
             }
-            Request::Operation { .. } => Ok(Reply::Operation(self.operation())),
+            Request::Operation { .. } => Ok(Reply::Operation(Box::new(self.operation()))),
             Request::Allow { id, plan_hash } => {
                 if plan_hash != *self.plan_hash.lock().unwrap() {
                     return Err(Fault::new("Outdated", "the plan has changed"));
