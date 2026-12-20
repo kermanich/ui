@@ -551,7 +551,7 @@ async fn nobody_commits_when_the_core_does_not_say_yes() {
     let changes = json!({FILE: PACKAGE.replace("3", "4")});
     w.core.unsure.store(true, Ordering::SeqCst);
     let (code, r) = commit(&w, &token, body(&w, &head, changes.clone()), true).await;
-    assert_ne!(code, 200, "{r}");
+    assert_eq!((code, r["code"].as_str()), (503, Some("Unreachable")), "{r}");
     assert_eq!(bare(&w, &["rev-parse", "main"]), head);
     w.core.unsure.store(false, Ordering::SeqCst);
     assert_eq!(commit(&w, &token, body(&w, &head, changes), true).await.0, 200);

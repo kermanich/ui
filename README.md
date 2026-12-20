@@ -4,7 +4,7 @@ The web console of kermanich: see the state of an installation, understand why s
 
 ![Overview](docs/overview.png)
 
-Build 1 works, on one machine. The concept is in [`spec1.md`](spec1.md), what it leaves out in [`CUT1.md`](CUT1.md), licences in [`DEPENDENCIES.md`](DEPENDENCIES.md).
+The concept is in [`spec1.md`](spec1.md) and, for rollouts, machines, clouds, the network and decisions, in [`spec2.md`](spec2.md). What they leave out is in [`CUT1.md`](CUT1.md) and [`CUT2.md`](CUT2.md). The newer pages have been driven against a real core with simulated machines, not yet against real ones. Licences are in [`DEPENDENCIES.md`](DEPENDENCIES.md).
 
 ## Open it
 

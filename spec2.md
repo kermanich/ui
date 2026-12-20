@@ -1,6 +1,6 @@
 # ui, builds 2 to 4: rollouts, decisions, machines, clouds, network
 
-Status: in work, night of 2026-12-20. Everything in [`spec1.md`](spec1.md) stays in force: questions first, Git stays the truth, colour never stands alone, text is never markup, only what works is shown.
+Status: built, 2026-12-20. Cuts are in [`CUT2.md`](CUT2.md), pictures in [`docs/`](docs/). Everything in [`spec1.md`](spec1.md) stays in force: questions first, Git stays the truth, colour never stands alone, text is never markup, only what works is shown.
 
 ## 1. Questions
 
@@ -52,9 +52,16 @@ Status: in work, night of 2026-12-20. Everything in [`spec1.md`](spec1.md) stays
 
 Argo Rollouts and headlamp are Apache-2.0; nothing was copied.
 
-## 5. Test
+## 5. Tested
 
-- Server tests as before, against the made-up core.
-- The pages are driven in a headless Chrome against a **real core** (`control`, with simulated nodes and a simulated cloud, in real time): `cargo test -p kermanich-control live -- --ignored`.
-- Three real core processes for "another member leads".
-- Hostile text in every field, 10,000 objects, light, dark, narrow, keyboard only.
+- Server tests against the made-up core, with hostile text in every field of the new answers.
+- The pages in a headless Chrome against a **real core** (`control`, with simulated nodes, in real time): a good version by steps, a pause, an order without a reason, a version that goes back, a workflow with a question, a refused connection, a node that is lost and declared off, a drain, a token, a loss with a real signature, narrow roles, the core frozen and back. `LIVE=<folder> cargo test -p kermanich-control live -- --ignored`, and `cargo run --example at` for the console.
+- The same pages against the made-up core: 10,000 objects, hostile text, light, dark and 390 px wide. `cargo run --example many`.
+- Three real core processes: the leader is killed, and the page shows the new one.
+- Keyboard: every page by its keys, a window opened, left and its focus given back.
+- Not tested: real machines, a real cloud account, GitHub, other browsers, a screen reader. Also not in a browser: a commit by somebody with a narrow role (only in the server tests), the warning when somebody pastes a private key instead of a signature.
+
+## 6. Differences from the plan
+
+- Workflow runs are a tab of the Workflow and cards on Rollouts, not a page of their own.
+- The drive scripts for Chrome are not part of the repository.

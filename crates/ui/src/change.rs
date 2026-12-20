@@ -3,7 +3,6 @@
 //!
 //! A commit stands on the commit that was planned, and the plan is made again right before it. If
 //! either has changed, nothing is written and the person looks again.
-use crate::live::LATE;
 use crate::{Console, config::Writable, json, web::No};
 use kermanich_file::{Files, Read, edit};
 use kermanich_gitsync::git::{Entry, Failed, HEAD, Mirror, is_commit};
@@ -24,6 +23,8 @@ const MOST_FILES: usize = 20;
 const LARGEST: usize = 1 << 20;
 const LOCAL: Duration = Duration::from_secs(60);
 const PUSH: Duration = Duration::from_secs(120);
+/// How long the core may think about a role. It only has to look into its memory.
+const ANSWER: Duration = Duration::from_secs(5);
 
 type Result<T> = std::result::Result<T, No>;
 fn bad<T>(code: &str, text: impl Into<String>) -> Result<T> {
@@ -186,7 +187,7 @@ async fn may_deploy(c: &Console, person: &str, d: &Draft, s: &Source) -> Result<
     }
     let q = Request::Look(Question::MayDeploy { namespaces: namespaces.into_iter().collect() });
     let q = Console::as_person(person, q);
-    match tokio::time::timeout(LATE, c.live.ask(&q)).await {
+    match tokio::time::timeout(ANSWER, c.live.ask(&q)).await {
         Ok(Ok(Reply::Look(Told::Allowed))) => Ok(()),
         Ok(Ok(_)) => bad("Protocol", "the core gave an answer of another kind"),
         Ok(Err(f)) => Err(f.into()),
