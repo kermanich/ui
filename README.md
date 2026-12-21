@@ -1,6 +1,8 @@
 # kermanich ui
 
-The web console of kermanich: see the state of an installation, understand why something does not work, read logs, open a terminal, see plans, decide, and commit changes to Git. Part of [kermanich](https://github.com/kermanich/design/blob/main/IDEA.md), a planned replacement for Kubernetes and Terraform Enterprise.
+The web console: see the state of an installation, understand why something does not work, read logs, open a terminal, see plans, decide, and commit changes to Git.
+
+Part of [kermanich](https://github.com/kermanich), one control plane for a cluster and the cloud around it. **Early work: not ready for production.**
 
 ![Overview](docs/overview.png)
 
@@ -66,3 +68,7 @@ Measured on 2026-12-20, VM with 6 ARM cores, Chrome on the same Mac.
 | 10,000 objects: 10 changes a second | 6 % of one browser thread. Console and made-up core together: 39 MiB |
 | Plan with 1,000 lines | 105 ms from the click |
 | Idle installation with the console open | 60 s, no new revision, no file changed |
+
+## Licence
+
+Apache-2.0, see [`LICENSE`](LICENSE). The terminal is [xterm.js](https://github.com/xtermjs/xterm.js), under the [MIT licence](crates/ui/static/vendor/LICENSE.xterm).
