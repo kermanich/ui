@@ -367,6 +367,15 @@ pub fn answer(q: &Request, grants: &[GrantView], note: &dyn Fn(&str)) -> Option<
                     .collect(),
             ),
             ClusterRequest::Nodes => ClusterReply::Nodes(nodes()),
+            ClusterRequest::Alerts => ClusterReply::Alerts(alerts()),
+            ClusterRequest::TestAlerts => {
+                note("alert test");
+                ClusterReply::Alerts(alerts())
+            }
+            ClusterRequest::QuietAlerts { alert, for_ms, reason } => {
+                note(&format!("quiet {} {for_ms} {reason}", alert.as_deref().unwrap_or("all")));
+                ClusterReply::Alerts(alerts())
+            }
             ClusterRequest::AddNode { name, .. } | ClusterRequest::AddMember { name } => {
                 note(&format!("token for {name}"));
                 ClusterReply::Token("kj1.secret-token".into())
@@ -395,4 +404,58 @@ pub fn answer(q: &Request, grants: &[GrantView], note: &dyn Fn(&str)) -> Option<
         Request::StartWorkflow { name, inputs, .. } => return done(format!("start {name} {inputs:?}")),
         _ => return None,
     }))
+}
+
+pub fn alerts() -> AlertsView {
+    let now = now();
+    let alert = |name: &str, text: &str, next: &str, urgent, ended| AlertView {
+        name: name.into(),
+        text: text.into(),
+        next: next.into(),
+        urgent,
+        since: now - 3_600_000,
+        ended,
+    };
+    let to = |name: &str, kind: &str, last, wrong: Option<&str>| ReceiverView {
+        name: name.into(),
+        kind: kind.into(),
+        last,
+        wrong: wrong.map(str::to_owned),
+    };
+    AlertsView {
+        alerts: vec![
+            alert(
+                "machine:n3",
+                "the machine n3 is lost",
+                "kermanich node list, and look at the machine itself",
+                true,
+                0,
+            ),
+            alert(
+                "full:n1/volumes",
+                "the disk for volumes of n1 is 84 % full. At 100 % every volume there fails",
+                "make room, or add a disk",
+                false,
+                0,
+            ),
+            alert(
+                "ready:/shop/Service/checkout",
+                "/shop/Service/checkout is not ready (CheckFailed)",
+                "kermanich why Service/checkout -n /shop",
+                true,
+                now - 60_000,
+            ),
+        ],
+        receivers: vec![
+            to("chat", "webhook", now - 600_000, None),
+            to("oncall", "mail", 0, Some("the mail server refuses the login with 535")),
+            to("alive", "alive", now - 20_000, None),
+        ],
+        quiet: vec![QuietView {
+            alert: Some("full:n1/volumes".into()),
+            until: now + 7_200_000,
+            by: "ann (ui)".into(),
+            reason: "a new disk comes tomorrow".into(),
+        }],
+    }
 }

@@ -220,7 +220,7 @@ async fn pages_of_rollouts_machines_and_clouds() {
     let token = w.sign_in("alice").await;
     let at = json!({"ns": "/shop", "label": "Service/shop"});
     let reads = ["rollouts", "versions", "workflows", "operations", "approvers", "nodes", "members", "cloud"];
-    for what in reads.into_iter().chain(["network", "rights", "pulls"]) {
+    for what in reads.into_iter().chain(["network", "rights", "pulls", "alerts"]) {
         assert_eq!(w.ask(what, "", at.clone()).await.0, 401, "{what} without a session");
         assert_eq!(w.ask(what, &token, at.clone()).await.0, 200, "{what}");
     }
@@ -262,6 +262,9 @@ async fn pages_of_rollouts_machines_and_clouds() {
         ("node-accept", node(json!({"fingerprint": "SHA256:1"})).unwrap(), "accept n4 SHA256:1"),
         ("node-add", node(json!({})).unwrap(), "token for n4"),
         ("cloud-doctor", json!({}), "doctor"),
+        ("alert-test", json!({}), "alert test"),
+        ("alert-quiet", json!({"hours": 2, "reason": "known"}), "quiet all 7200000 known"),
+        ("alert-quiet", json!({"name": "machine:n4", "reason": ""}), "quiet machine:n4 0"),
     ];
     for (what, body, want) in changes {
         assert_eq!(w.ask(what, "", body.clone()).await.0, 401, "{what} without a session");
@@ -281,6 +284,7 @@ async fn pages_of_rollouts_machines_and_clouds() {
         ("node-drain", json!({"name": "n4"})),
         ("node-dead", json!({"name": "n4"})),
         ("node-accept", json!({"name": "n4"})),
+        ("alert-quiet", json!({"hours": -1, "reason": "x"})),
     ] {
         assert_ne!(w.ask(what, &token, body.clone()).await.0, 200, "{what} {body}");
     }

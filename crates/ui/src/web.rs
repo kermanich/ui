@@ -39,6 +39,7 @@ const FILES: &[(&str, &str, &[u8])] = files![
     "js/lists.js" "text/javascript; charset=utf-8",
     "js/logs.js" "text/javascript; charset=utf-8",
     "js/machines.js" "text/javascript; charset=utf-8",
+    "js/alerts.js" "text/javascript; charset=utf-8",
     "js/main.js" "text/javascript; charset=utf-8",
     "js/network.js" "text/javascript; charset=utf-8",
     "js/object.js" "text/javascript; charset=utf-8",

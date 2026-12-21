@@ -4,6 +4,7 @@ import { act, ago, count, dialog, fill, forget, h, sign, toast, when } from "./d
 import { connect, disconnect, label, listen, look, now, problems } from "./store.js";
 import { overview } from "./overview.js";
 import { activity, objects } from "./lists.js";
+import { alerts } from "./alerts.js";
 import { cloud } from "./cloud.js";
 import { decide } from "./decide.js";
 import { machines } from "./machines.js";
@@ -12,7 +13,7 @@ import { rollouts } from "./rollouts.js";
 import { object } from "./object.js";
 import { change, commits, followed } from "./change.js";
 
-const PAGES = { "": overview, objects, object, change, commits, follow: followed, activity, rollouts, machines, machine: machines, cloud, decide };
+const PAGES = { "": overview, objects, object, change, commits, follow: followed, activity, rollouts, machines, machine: machines, cloud, decide, alerts };
 const NAV = [["", "Overview", "o"], ["objects", "Objects", "b"], ["commits", "Changes", "c"], ["rollouts", "Rollouts", "r"], ["machines", "Machines", "m"], ["cloud", "Clouds", "l"], ["activity", "Activity", "a"]];
 
 const main = h("main", { id: "main", tabindex: "-1" });

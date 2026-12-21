@@ -68,6 +68,7 @@ main { grid-area: main; overflow: auto; min-width: 0; min-height: 0; }
 
 .card { background: var(--card); border: 1px solid var(--edge); border-radius: 8px; padding: 11px 14px; margin: 8px 0; color: var(--ink); list-style: none; }
 .card > div:first-child { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.card > div:first-child > .right { flex: none; }
 .card.bad { background: var(--bad-back); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
 .card.wait { background: var(--wait-back); border-color: color-mix(in srgb, var(--wait) 45%, transparent); }
 .cards, .plainlist, .log, .commitlist, .steps, .found, .files { list-style: none; margin: 0; padding: 0; }

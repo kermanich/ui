@@ -4,11 +4,12 @@ import { ask, change } from "./api.js";
 import { act, bytes, count, cpus, empty, fault, fill, h, link, loading, short, sign, ticks, when } from "./dom.js";
 import { label, look, now, problems } from "./store.js";
 import { column } from "./chart.js";
+import { alarm } from "./alerts.js";
 
 export function overview(el) {
-  const lead = h("section", { class: "lead" }), waits = h("section"), broken = h("section"), moving = h("section");
+  const lead = h("section", { class: "lead" }), waits = h("section"), broken = h("section"), alarms = h("section"), moving = h("section");
   const sources = h("section"), machines = h("section"), news = h("section");
-  fill(el, lead, h("div", { class: "columns" }, h("div", {}, waits, broken, moving, sources), h("div", {}, machines, news)));
+  fill(el, lead, h("div", { class: "columns" }, h("div", {}, waits, alarms, broken, moving, sources), h("div", {}, machines, news)));
   let timer = 0, usage = null, entries = null, revision = null, gone = false;
 
   const slow = async () => {
@@ -42,8 +43,8 @@ export function overview(el) {
     const away = !now.core.up;
     const title = away ? "This is what was seen last" : p.length ? `${count(p.length, "object")} ${p.length === 1 ? "is" : "are"} broken`
       : w.length ? `${count(w.length, "thing")} ${w.length === 1 ? "waits" : "wait"} for you`
-        : held.length ? held.every((x) => x.state === "HistoryChanged") ? "Somebody rewrote the history of a branch" : "Some files are not applied" : !s.settled ? "Work is in progress" : gone.length ? `${count(gone.length, "target")} left Git and ${gone.length === 1 ? "is" : "are"} detached` : s.objects.total ? "Everything is as described" : "Nothing is described yet";
-    fill(lead, h("h1", {}, sign(away ? "off" : p.length ? "bad" : w.length || held.length ? "wait" : !s.settled ? "busy" : gone.length ? "off" : "ok", null, true), title),
+        : held.length ? held.every((x) => x.state === "HistoryChanged") ? "Somebody rewrote the history of a branch" : "Some files are not applied" : !s.settled ? "Work is in progress" : gone.length ? `${count(gone.length, "target")} left Git and ${gone.length === 1 ? "is" : "are"} detached` : s.alerts?.length ? `${count(s.alerts.length, "alert")}` : s.objects.total ? "Everything is as described" : "Nothing is described yet";
+    fill(lead, h("h1", {}, sign(away ? "off" : p.length ? "bad" : w.length || held.length || (s.settled && s.alerts?.length) ? "wait" : !s.settled ? "busy" : gone.length ? "off" : "ok", null, true), title),
       h("p", { class: "facts" }, h("a", { href: "#/objects" }, `${s.objects.ready} of ${count(s.objects.total, "object")} ready`),
         s.objects.detached ? h("a", { href: "#/objects?show=off" }, `${s.objects.detached} detached`) : null, h("span", {}, `revision ${s.revision}`), h("span", {}, "seen ", when(now.core.at))));
     fill(waits, w.length ? [h("h2", {}, "Waits for you"), w.map(waiting)] : null);
@@ -52,6 +53,7 @@ export function overview(el) {
       h("p", {}, ticks(x.text)), x.fix ? h("p", { class: "next" }, h("b", {}, "Next: "), ticks(x.fix)) : null,
       h("div", { class: "buttons" }, link(x.namespace, x.object, null, "Why"), ["Service", "Job", "Postgres"].includes(x.object.split("/")[0]) ? link(x.namespace, x.object, "logs", "Logs") : null)))),
       p.length > 50 ? h("p", {}, h("a", { href: "#/objects?show=bad" }, `and ${p.length - 50} more`)) : null] : null);
+    fill(alarms, h("h2", {}, "Alerts ", h("a", { href: "#/alerts", class: "more" }, "who is told")), (s.alerts ?? []).length ? [h("ul", { class: "cards" }, s.alerts.slice(0, 5).map((a) => alarm(a))), s.alerts.length > 5 ? h("p", {}, h("a", { href: "#/alerts" }, `and ${s.alerts.length - 5} more`)) : null] : empty("No alert"));
     fill(moving, active.length ? [h("h2", {}, "In progress"), h("ul", { class: "plainlist" }, active.slice(0, 8).map((o) => h("li", {}, sign("busy", null, true), link(o.ns, label(o)), h("span", { class: "dim" }, o.text || o.reason)))),
       active.length > 8 ? h("p", {}, h("a", { href: "#/objects?show=busy" }, `and ${active.length - 8} more`)) : null] : null);
     fill(sources, h("h2", {}, "What Git says"), (s.sources ?? []).length ? s.sources.map(source) : empty("No repository is applied yet. On the server: ", h("code", {}, "kermanich setup --source <address>")));

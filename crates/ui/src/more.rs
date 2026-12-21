@@ -55,7 +55,13 @@ fn reads(q: &Request) -> bool {
         | Request::Approvers => true,
         Request::Cloud(q) => matches!(q, CloudRequest::Status),
         Request::Cluster(q) => {
-            matches!(q, ClusterRequest::Nodes | ClusterRequest::Members | ClusterRequest::Grants)
+            matches!(
+                q,
+                ClusterRequest::Nodes
+                    | ClusterRequest::Members
+                    | ClusterRequest::Grants
+                    | ClusterRequest::Alerts
+            )
         }
         _ => false,
     }
@@ -147,6 +153,14 @@ fn request(what: &str, j: &Json) -> Result<Option<Request>, No> {
         "member-add" => return cluster(ClusterRequest::AddMember { name: name()? }),
         "member-retire" => return cluster(ClusterRequest::RetireMember { name: name()? }),
         "hand-over" => return cluster(ClusterRequest::HandOver),
+        "alerts" => return cluster(ClusterRequest::Alerts),
+        "alert-test" => return cluster(ClusterRequest::TestAlerts),
+        "alert-quiet" => {
+            let alert = j["name"].as_str().map(str::to_owned);
+            // Without a time it ends.
+            let for_ms = if j["hours"].is_null() { 0 } else { hours(720 * HOUR)? };
+            return cluster(ClusterRequest::QuietAlerts { alert, for_ms, reason: reason() });
+        }
         "cloud" => Request::Cloud(CloudRequest::Status),
         "cloud-doctor" => Request::Cloud(CloudRequest::Doctor { place: None }),
         _ => return Ok(None),
@@ -176,6 +190,7 @@ async fn answer(c: &Console, s: &Session, q: Request) -> Result<Json, No> {
             .map(|a| json!({"name": a.name, "namespaces": a.namespaces, "hardware": a.hardware}))
             .collect()),
         Reply::Cluster(ClusterReply::Nodes(l)) => plain(&l),
+        Reply::Cluster(ClusterReply::Alerts(a)) => plain(&a),
         Reply::Cluster(ClusterReply::Members(l)) => Ok(l
             .iter()
             .map(|m| {

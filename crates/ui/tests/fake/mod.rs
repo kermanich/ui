@@ -176,6 +176,13 @@ impl Core {
                     ("sources", none()),
                     ("nodes", none()),
                     ("notes", none()),
+                    (
+                        "alerts",
+                        Value::from_json(&serde_json::json!(pages::alerts().alerts[..2].iter().map(|a| {
+                            serde_json::json!({"name": a.name, "text": a.text, "next": a.next, "urgent": a.urgent,
+                                "since": a.since})
+                        }).collect::<Vec<_>>())),
+                    ),
                 ])))
             }
             Request::Operation { .. } => Ok(Reply::Operation(Box::new(self.operation()))),

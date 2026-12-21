@@ -660,12 +660,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 
 [[package]]
+name = "kermanich-acme"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "kermanich-proto",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "kermanich-control"
 version = "0.1.0"
 dependencies = [
  "base64",
  "fastrand",
  "jiff",
+ "kermanich-acme",
  "kermanich-file",
  "kermanich-github",
  "kermanich-model",
