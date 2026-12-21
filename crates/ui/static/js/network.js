@@ -39,9 +39,9 @@ export function networkTab(body, ns, label) {
     try {
       const n = await ask("network", { ns, label });
       if (gone) return;
-      draw(n, () => n.enforced ? [h("p", {}, sign("ok", null, true), " Only what is written here may connect. Everything else is refused, because of ", n.policies.slice(0, 6).map(([p, l], i) => [i ? ", " : "", link(p, l)]), n.policies.length > 6 ? ` and ${n.policies.length - 6} more` : "", "."),
+      draw(n, () => n.enforced ? [h("p", {}, sign("ok", null, true), " Only what is written here may connect. Everything else is refused, ", ...n.by_default ? ["because this installation is closed by default"] : ["because of ", n.policies.slice(0, 6).map(([p, l], i) => [i ? ", " : "", link(p, l)]), n.policies.length > 6 ? ` and ${n.policies.length - 6} more` : ""], "."),
         side("Who may call it", n.callers, "Nobody may call it."), side("Whom it may call", n.callees, "It may call nobody.")]
-        : [h("p", { class: "note" }, n.policies.length ? "The policies here only report. Every program may reach every other." : "There is no NetworkPolicy, so every program may reach every other, and everything outside."), h("p", { class: "dim" }, `With the first policy, only this would stay open: ${count(n.callers.length, "way")} to it and ${count(n.callees.length, "way")} from it.`), side("Would still call it", n.callers, "Nobody."), side("It would still call", n.callees, "Nobody.")]);
+        : [h("p", { class: "note" }, n.policies.length ? "No policy closes this namespace. Every program may reach it." : "There is no NetworkPolicy, so every program may reach every other, and everything outside."), h("p", { class: "dim" }, `With the first policy, only this would stay open: ${count(n.callers.length, "way")} to it and ${count(n.callees.length, "way")} from it.`), side("Would still call it", n.callers, "Nobody."), side("It would still call", n.callees, "Nobody.")]);
     } catch (e) { if (!gone) fill(box, fault(e, load)); }
     if (!gone) timer = setTimeout(load, 15000);
   };

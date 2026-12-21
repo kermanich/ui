@@ -137,6 +137,7 @@ fn network() -> NetworkView {
     };
     NetworkView {
         enforced: true,
+        by_default: false,
         policies: vec![(NS.into(), format!("NetworkPolicy/{X}"))],
         callers: vec![way(Some(SHOP), "", Some(8080)), way(None, X, None)],
         callees: vec![way(Some("Postgres/postgres-0"), "", Some(5432))],
