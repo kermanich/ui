@@ -235,6 +235,7 @@ pub fn nodes() -> Vec<NodeView> {
         boot: format!("boot-{i}"),
         fingerprint: format!("SHA256:{}", (0..32).map(|i| format!("{:02x}", i * 7 + 3)).collect::<String>()),
         left: if *s == "draining" { vec![X.into(), "Volume/uploads stays here".into()] } else { vec![] },
+        program: Default::default(),
     };
     states.iter().enumerate().map(node).collect()
 }
@@ -359,6 +360,7 @@ pub fn answer(q: &Request, grants: &[GrantView], note: &dyn Fn(&str)) -> Option<
                         leads: i == 0,
                         votes: true,
                         applied: (i < 2).then_some((1_000, 40)),
+                        program: None,
                     })
                     .collect(),
             ),
