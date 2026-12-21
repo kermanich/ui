@@ -329,30 +329,7 @@ fn may_write<'a>(c: &'a Console, repository: &str) -> Result<&'a Writable> {
 /// Things that look like a key of a known service. A value in Git stays there for ever.
 fn secret_in(new: &str, old: &str) -> Option<&'static str> {
     let known: BTreeSet<&str> = old.lines().collect();
-    let long = |t: &str, n: usize| {
-        t.len() >= n && t.chars().take(n).all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
-    };
-    new.lines().filter(|l| !known.contains(l)).find_map(|l| {
-        if l.contains("-----BEGIN ") && l.contains("PRIVATE KEY") {
-            return Some("a private key");
-        }
-        let starts = [
-            ("AKIA", 16, "an access key of AWS"),
-            ("ASIA", 16, "an access key of AWS"),
-            ("ghp_", 30, "a token of GitHub"),
-            ("github_pat_", 30, "a token of GitHub"),
-            ("ghs_", 30, "a token of GitHub"),
-            ("glpat-", 18, "a token of GitLab"),
-            ("xoxb-", 20, "a token of Slack"),
-            ("xoxp-", 20, "a token of Slack"),
-            ("sk_live_", 20, "a key of Stripe"),
-            ("AIza", 30, "a key of Google"),
-            ("hvs.", 20, "a token of Vault"),
-        ];
-        let found =
-            starts.iter().find(|(p, n, _)| l.match_indices(p).any(|(i, _)| long(&l[i + p.len()..], *n)));
-        found.map(|s| s.2)
-    })
+    new.lines().filter(|l| !known.contains(l)).find_map(kermanich_file::secret::known_key)
 }
 
 /// Everything above a file is an ordinary folder, and the file itself is an ordinary file.
@@ -394,7 +371,7 @@ pub async fn commit(c: &Console, person: &str, j: &Json) -> Result<Json> {
     }
     let shown: BTreeMap<String, String> = serde_json::from_value(j["plans"].clone()).unwrap_or_default();
 
-    let _one = c.writing.lock().await;
+    let _one = c.turn(&d.repository).await?;
     let (s, files) = drafted(c, &d).await?;
     let m = mirror(c, w, &s.branch);
     let head = m.fetch().await.map_err(git)?;
@@ -537,7 +514,42 @@ async fn write_with(
     if is_commit(&id) { Ok(id) } else { bad("GitFailed", "git made no commit") }
 }
 
-type Changed = (String, Option<String>, Option<String>);
+/// One side of a change. What cannot be read is not the same as what is not there.
+#[derive(Clone, Debug, PartialEq)]
+enum Side {
+    Absent,
+    Text(String),
+    Odd(String),
+}
+impl Side {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Side::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+    fn odd(&self) -> Option<&str> {
+        match self {
+            Side::Odd(why) => Some(why),
+            _ => None,
+        }
+    }
+}
+async fn side(m: &Mirror, at: &str, f: &str) -> Result<Side> {
+    let e = match ordinary(m, at, f).await {
+        Ok(None) => return Ok(Side::Absent),
+        Ok(Some(e)) => e,
+        Err(no) if no.1.code == "BadPath" => return Ok(Side::Odd(no.1.text)),
+        // Git has failed, and that says nothing about the file.
+        Err(no) => return Err(no),
+    };
+    if e.size > LARGEST as u64 {
+        return bad("TooLarge", format!("{f} is too large to show"));
+    }
+    let b = m.read(&[&e]).await.map_err(git)?.remove(0);
+    Ok(String::from_utf8(b).map_or_else(|_| Side::Odd(format!("{f} is not UTF-8 text")), Side::Text))
+}
+type Changed = (String, Side, Side);
 /// Files before and after one commit.
 async fn difference(m: &Mirror, id: &str) -> Result<(Commit, Vec<Changed>)> {
     if !is_commit(id) || !m.has(id).await.map_err(git)? {
@@ -552,17 +564,11 @@ async fn difference(m: &Mirror, id: &str) -> Result<(Commit, Vec<Changed>)> {
     }
     let mut out = vec![];
     for f in commit.files.iter().take(MOST_FILES) {
-        let content = async |at: Option<&str>| -> Result<Option<String>> {
-            let Some(at) = at else { return Ok(None) };
-            let Ok(Some(e)) = ordinary(m, at, f).await else { return Ok(None) };
-            if e.size > LARGEST as u64 {
-                return bad("TooLarge", format!("{f} is too large to show"));
-            }
-            let b = m.read(&[&e]).await.map_err(git)?.remove(0);
-            Ok(String::from_utf8(b).ok())
+        let old = match parents.first() {
+            Some(p) => side(m, p, f).await?,
+            None => Side::Absent,
         };
-        let old = content(parents.first().copied()).await?;
-        let new = content(Some(id)).await?;
+        let new = side(m, id, f).await?;
         out.push((f.clone(), old, new));
     }
     Ok((commit, out))
@@ -579,16 +585,18 @@ async fn seen(c: &Console, d: &Draft) -> Result<(Mirror, String, Source)> {
 }
 pub async fn show(c: &Console, j: &Json) -> Result<Json> {
     let d = draft(j)?;
-    let _one = c.writing.lock().await;
+    let _one = c.turn(&d.repository).await?;
     let (m, _, _) = seen(c, &d).await?;
     let (commit, files) = difference(&m, j["commit"].as_str().unwrap_or_default()).await?;
-    let files = files.iter().map(|(p, old, new)| json!({"path": p, "old": old, "new": new}));
+    let files = files.iter().map(|(p, old, new)| {
+        json!({"path": p, "old": old.text(), "new": new.text(), "odd": old.odd().or(new.odd())})
+    });
     Ok(json!({"commit": json::commit(&commit), "files": files.collect::<Json>()}))
 }
 /// A draft that takes one commit back. It is planned and committed like any other change.
 pub async fn revert(c: &Console, j: &Json) -> Result<Json> {
     let d = draft(j)?;
-    let _one = c.writing.lock().await;
+    let _one = c.turn(&d.repository).await?;
     let (m, head, s) = seen(c, &d).await?;
     let id = j["commit"].as_str().unwrap_or_default();
     let (commit, files) = difference(&m, id).await?;
@@ -600,14 +608,14 @@ pub async fn revert(c: &Console, j: &Json) -> Result<Json> {
         if !plain_path(&path) {
             return bad("BadPath", format!("{path} is no YAML file. Use git"));
         }
-        let now = match ordinary(&m, &head, &path).await? {
-            Some(e) => String::from_utf8(m.read(&[&e]).await.map_err(git)?.remove(0)).ok(),
-            None => None,
-        };
+        if let Some(why) = old.odd().or(new.odd()) {
+            return bad("CannotRead", format!("{why}, so it cannot be taken back here. Use git"));
+        }
+        let now = side(&m, &head, &path).await?;
         if now != new {
             return bad("Changed", format!("{path} has been changed again since. Take it back by hand"));
         }
-        changes.insert(path, old);
+        changes.insert(path, old.text().map(str::to_owned));
     }
     let message = format!("Revert \"{}\"\n\nThis reverts commit {id}.", commit.subject);
     Ok(json!({"base": head, "branch": s.branch, "changes": changes, "message": message}))

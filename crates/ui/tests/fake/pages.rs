@@ -280,6 +280,7 @@ fn cloud() -> CloudStatus {
             object: X.into(),
             since: n - 50 * MIN,
         }],
+        swept: vec![],
     }
 }
 

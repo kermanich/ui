@@ -663,6 +663,7 @@ checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
 name = "kermanich-control"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "fastrand",
  "jiff",
  "kermanich-file",
@@ -673,6 +674,8 @@ dependencies = [
  "kermanich-store",
  "kermanich-types",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tokio",
 ]
 

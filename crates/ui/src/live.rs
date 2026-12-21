@@ -99,7 +99,10 @@ impl Live {
         (out, rx)
     }
     pub async fn ask(&self, q: &Request) -> Result<Reply, Fault> {
-        wire::call(&self.socket, q).await
+        // A core that hangs keeps its connections open, and people would wait without a word.
+        tokio::time::timeout(Duration::from_secs(120), wire::call(&self.socket, q)).await.unwrap_or_else(
+            |_| Err(Fault::new("Timeout", "the core did not answer within 2 minutes. It may still do this")),
+        )
     }
     pub fn up(&self) -> bool {
         let p = self.all.lock().unwrap();

@@ -14,8 +14,11 @@ use config::Config;
 use kermanich_proto::{Fault, client::Request, web as sign, wire};
 use live::Live;
 use session::{CODE_SECONDS, Sessions};
-use std::{path::PathBuf, sync::Arc};
-use tokio::net::UnixListener;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{
+    net::UnixListener,
+    sync::{OwnedMutexGuard, Semaphore},
+};
 
 pub struct Console {
     pub config: Config,
@@ -23,13 +26,32 @@ pub struct Console {
     pub sessions: Sessions,
     /// Where copies of writable repositories are.
     pub data: PathBuf,
-    /// One change of a repository at a time.
-    pub writing: tokio::sync::Mutex<()>,
+    /// One change of a repository at a time. The others do not wait for it.
+    writing: std::sync::Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Streams that have not said yet who they are, and streams of people who are signed in.
+    pub strangers: Arc<Semaphore>,
+    pub streams: Arc<Semaphore>,
 }
 impl Console {
     pub fn new(config: Config, client: PathBuf, data: PathBuf) -> Arc<Console> {
         let live = Live::new(client);
-        Arc::new(Console { config, live, sessions: Sessions::default(), data, writing: Default::default() })
+        Arc::new(Console {
+            config,
+            live,
+            sessions: Sessions::default(),
+            data,
+            writing: Default::default(),
+            strangers: Arc::new(Semaphore::new(64)),
+            streams: Arc::new(Semaphore::new(1024)),
+        })
+    }
+    /// Our turn with this repository.
+    pub async fn turn(&self, repository: &str) -> Result<OwnedMutexGuard<()>, Fault> {
+        let one = self.writing.lock().unwrap().entry(repository.to_owned()).or_default().clone();
+        tokio::time::timeout(Duration::from_secs(30), one.lock_owned()).await.map_err(|_| {
+            Fault::new("Busy", format!("another change of {repository} is still on its way"))
+                .fix("try again in a minute. If it goes on, its Git server does not answer")
+        })
     }
     /// The question in the name of the person who is signed in. The core checks that we may do this.
     pub fn as_person(person: &str, request: Request) -> Request {

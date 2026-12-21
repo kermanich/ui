@@ -54,13 +54,17 @@ pub fn open(c: Arc<Console>, what: &str, mut r: Request<Incoming>) -> Result<Ans
     let key = r.headers().get(header::SEC_WEBSOCKET_KEY).ok_or_else(|| bad("no key"))?;
     let accept = derive_accept_key(key.as_bytes());
     let what = what.to_owned();
+    // The connection itself no longer counts once it is a stream.
+    let Ok(place) = c.strangers.clone().try_acquire_owned() else {
+        return Err(no(StatusCode::SERVICE_UNAVAILABLE, "Busy", "too many streams begin at once"));
+    };
     let up = hyper::upgrade::on(&mut r);
     tokio::spawn(async move {
         let Ok(u) = up.await else { return };
         let mut limits = WebSocketConfig::default();
         (limits.max_message_size, limits.max_frame_size) = (Some(256 << 10), Some(256 << 10));
         let mut s = WebSocketStream::from_raw_socket(TokioIo::new(u), Role::Server, Some(limits)).await;
-        let end = conversation(&c, &what, &mut s).await;
+        let end = conversation(&c, &what, &mut s, place).await;
         let (code, why) = match end {
             End::SignedOut => (4001, "signed out".to_owned()),
             End::Left => (1000, String::new()),
@@ -94,13 +98,20 @@ impl From<tungstenite::Error> for End {
 }
 /// The first message holds the token, because a browser can put nothing else into this request, and an
 /// address ends up in logs.
-async fn conversation(c: &Arc<Console>, what: &str, s: &mut Socket) -> End {
+async fn conversation(
+    c: &Arc<Console>,
+    what: &str,
+    s: &mut Socket,
+    place: tokio::sync::OwnedSemaphorePermit,
+) -> End {
     let first = tokio::time::timeout(Duration::from_secs(10), s.next()).await;
     let Ok(Some(Ok(Message::Text(t)))) = first else { return End::Left };
     let j: Json = serde_json::from_str(&t).unwrap_or_default();
     let Some(session) = c.sessions.find(j["token"].as_str().unwrap_or_default()) else {
         return End::SignedOut;
     };
+    let Ok(_mine) = c.streams.try_acquire() else { return End::Left };
+    drop(place);
     let stream = session.stream();
     let work = async {
         match what {

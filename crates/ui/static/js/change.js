@@ -107,6 +107,7 @@ export function change(el, q) {
   };
 
   // One field after the other, each in the file that a person chooses.
+  let edits = Promise.resolve();
   const fields = async () => {
     fill(form, loading());
     let f;
@@ -131,11 +132,27 @@ export function change(el, q) {
     const row = ({ p, d }) => {
       const value = at(p), name = p.join("."), shown = p[1] === "containers" ? `${p.at(-1)} of ${p[2]}` : name, place = f.places[`spec.${name}`];
       const set = async (v) => {
-        const r = await ask("edit", body({ label, path: ["spec", ...p], value: v, own: own.value === "own" }));
-        put(r.file, r.text);
-        open = r.file;
-        await fields();
-        look();
+        // One after the other: each begins with what the one before has left.
+        const mine = edits.then(async () => {
+          let r, was;
+          do {
+            was = JSON.stringify(draft.changes);
+            r = await ask("edit", body({ label, path: ["spec", ...p], value: v, own: own.value === "own" }));
+            // Somebody typed into the text meanwhile. The answer does not know that yet.
+          } while (was !== JSON.stringify(draft.changes));
+          put(r.file, r.text);
+          open = r.file;
+          const here = document.activeElement?.closest?.("form, .fields") ? document.activeElement : null;
+          const typed = [...form.querySelectorAll("input")].filter((i) => i !== input && i.value !== i.was).map((i) => [i.getAttribute("aria-label"), i.value]);
+          const at = here?.getAttribute("aria-label");
+          await fields();
+          const find = (n) => form.querySelector(`[aria-label="${CSS.escape(n)}"]`);
+          for (const [n, t] of typed) if (find(n)) find(n).value = t;
+          if (at) find(at)?.focus();
+          look();
+        });
+        edits = mine.catch(() => {});
+        return mine;
       };
       let input;
       if (d.is === "bool") input = h("select", { "aria-label": name, on: { change: () => set(input.value === "" ? null : input.value === "true").catch(sorry) } }, h("option", { value: "" }, `default: ${flat(d.default)}`), h("option", { value: "true" }, "true"), h("option", { value: "false" }, "false"));
@@ -146,6 +163,7 @@ export function change(el, q) {
         set(t === "" ? null : d.is === "int" || (d.is === "count" && /^\d+$/.test(t)) ? Number(t) : t).catch(sorry);
       }, keydown: (e) => { if (e.key === "Enter") input.blur(); } } });
       input.value = value === undefined || value === null ? "" : String(value);
+      input.was = input.value;
       return h("label", { class: "field" }, h("span", { title: name }, shown), input, h("small", {}, d.about, place ? h("span", { class: "dim" }, ` ${place[0]}:${place[1]}`) : null));
     };
     const basic = list.filter((x) => at(x.p) !== undefined), rest = list.filter((x) => at(x.p) === undefined);
@@ -310,7 +328,7 @@ export function commits(el, q) {
     const out = e.target.closest("li").querySelector(".out");
     if (out.childNodes.length) return fill(out);
     fill(out, loading());
-    try { const r = await ask("show", { ...here, commit: c.id }); fill(out, r.files.map((f) => diff(f.path, f.old, f.new))); } catch (x) {
+    try { const r = await ask("show", { ...here, commit: c.id }); fill(out, r.files.map((f) => f.odd ? h("p", { class: "note" }, `${f.odd}. Look at it with git`) : diff(f.path, f.old, f.new))); } catch (x) {
       fill(out, h("ul", { class: "errors" }, c.files.map((f) => h("li", {}, h("code", {}, f)))), x.code === "NotAllowed" ? h("p", { class: "dim" }, "To show the content, this console needs its own copy of the repository: name it under commits in ui.yaml.") : fault(x));
     }
   };

@@ -246,5 +246,7 @@ fn cloud(s: &CloudStatus) -> Json {
         "drift": s.drift.iter().map(|(o, l, n)| json!({"object": o, "corrected": n,
             "lines": l.iter().map(drift).collect::<Json>()})).collect::<Json>(),
         "strays": s.strays.iter().map(|x| json!({"place": x.place.to_string(), "what": x.what,
-            "object": x.object, "since": x.since})).collect::<Json>()})
+            "object": x.object, "since": x.since})).collect::<Json>(),
+        "swept": s.swept.iter().map(|x| json!({"place": x.place.to_string(), "at": x.at, "tried": x.tried,
+            "error": x.error})).collect::<Json>()})
 }
