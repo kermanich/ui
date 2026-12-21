@@ -663,3 +663,103 @@ async fn drafts_that_are_refused() {
     foreign["repository"] = "file:///elsewhere.git".into();
     assert_eq!(code(&commit(&w, &token, foreign, true).await.1), "NotAllowed");
 }
+
+#[tokio::test]
+async fn people_of_the_provider_come_in_and_go_out() {
+    let w = world("signin", "").await;
+    let watch = tokio::spawn(kermanich_ui::signin::watch(w.console.clone()));
+    let host = format!("127.0.0.1:{}", w.port);
+    let ok = |(code, j): (u16, Json)| {
+        assert_eq!(code, 200, "{j}");
+        j
+    };
+    // Without a provider there is only the other way.
+    assert_eq!(ok(w.ask("signin", "", json!({})).await)["issuer"], Json::Null);
+    *w.core.provider.lock().unwrap() = format!("http://{host}");
+    assert_eq!(ok(w.ask("signin", "", json!({})).await)["console"], format!("http://{host}"));
+    // Where the provider sends the browser there is our page, and another page cannot ask for it.
+    let page =
+        |site: &str| format!("GET /signin?state=x&code=y HTTP/1.1\nHost: {site}\nConnection: close\n\n");
+    let (code, head, body) = w.raw(&page(&host), b"").await;
+    assert!(code == 200 && head.contains("referrer-policy: no-referrer") && body.contains("/js/main.js"));
+    assert!(!body.contains("state=x"));
+    assert_eq!(w.raw(&page("evil.example"), b"").await.0, 403);
+
+    let word = "w".repeat(64);
+    let proof: String =
+        sha2::Digest::finalize(sha2::Digest::chain_update(<sha2::Sha256 as sha2::Digest>::new(), &word))
+            .iter()
+            .map(|b: &u8| format!("{b:02x}"))
+            .collect();
+    let to =
+        ok(w.ask("signin-begin", "", json!({"proof": proof})).await)["address"].as_str().unwrap().to_owned();
+    assert!(to.contains(&proof) && !to.contains(&word));
+    let back = json!({"state": proof, "code": "c", "proof": word});
+    let mut other = back.clone();
+    other["proof"] = "mine".into();
+    assert_eq!(w.ask("signin-finish", "", other).await.1["code"], "SignInEnded");
+    w.core.unknown.store(true, Ordering::SeqCst);
+    let j = ok(w.ask("signin-finish", "", back.clone()).await);
+    assert_eq!((&j["waits"], &j["token"]), (&json!("BCDF-GHJK"), &Json::Null));
+    w.core.unknown.store(false, Ordering::SeqCst);
+
+    let j = ok(w.ask("signin-finish", "", back.clone()).await);
+    assert!(!j.to_string().contains("core-"), "the browser never sees the word of the core");
+    let a = j["token"].as_str().unwrap().to_owned();
+    let s = ok(w.ask("session", &a, json!({})).await);
+    assert!(s["sso"] == true && s["person"] == "ann" && s["seconds"].as_u64().unwrap() <= 3600, "{s}");
+    // Whatever changes something carries the sign-in, and the core says who that is.
+    ok(w.ask("cancel", &a, json!({"id": "op-1"})).await);
+    assert_eq!(w.core.done.lock().unwrap().last().unwrap(), "ann (sso): cancel op-1");
+    // Only what a role gives, also through a group. That there are no roles opens nothing.
+    assert_eq!(ok(w.ask("rights", &a, json!({})).await)["open"], false);
+    let (person, namespace, by) = ("group:ops".into(), "/".into(), "root".into());
+    *w.core.grants.lock().unwrap() =
+        vec![GrantView { person, namespace, role: Role::Operator, by, since: 1 }];
+    assert_eq!(ok(w.ask("rights", &a, json!({})).await)["grants"][0]["role"], "operator");
+
+    // Another computer.
+    let code = |c: &str| json!({"code": c});
+    assert_eq!(ok(w.ask("computer", &a, code("BCDF-GHJK")).await)["name"], "laptop");
+    assert_ne!(w.ask("computer", &a, code("x")).await.0, 200);
+    assert_eq!(ok(w.ask("computer-allow", &a, code("BCDF-GHJK")).await)["person"], "ann");
+    let local = w.sign_in("alice").await;
+    assert_eq!(w.ask("computer", &local, code("BCDF-GHJK")).await.0, 403);
+    for what in ["computer", "computer-allow"] {
+        assert_eq!(w.ask(what, "", code("BCDF-GHJK")).await.0, 401);
+    }
+
+    // An owner removes them: the next change is refused, and what only looks ends within seconds.
+    let b = ok(w.ask("signin-finish", "", back.clone()).await)["token"].as_str().unwrap().to_owned();
+    let mut live = w.open("live", json!({"token": a})).await;
+    w.core.signed_in.lock().unwrap().remove(0);
+    assert_ne!(w.ask("cancel", &a, json!({"id": "op-1"})).await.0, 200);
+    let closed = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let j = text(&mut live).await;
+            if !j["closed"].is_null() {
+                return j;
+            }
+        }
+    });
+    assert_eq!(closed.await.unwrap()["closed"], 4001);
+    assert_eq!(w.ask("session", &a, json!({})).await.0, 401);
+    // The others stay. `kermanich ui --end` of a login with the same name is not theirs.
+    w.console.sessions.sign_out(Some("ann"));
+    ok(w.ask("session", &b, json!({})).await);
+    // Signing out here ends it in the core as well.
+    ok(w.ask("logout", &b, json!({})).await);
+    for _ in 0..80 {
+        if w.core.signed_in.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(w.core.signed_in.lock().unwrap().is_empty());
+    // A core that is away throws nobody out.
+    let c = ok(w.ask("signin-finish", "", back).await)["token"].as_str().unwrap().to_owned();
+    w.serving.abort();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    ok(w.ask("session", &c, json!({})).await);
+    watch.abort();
+}

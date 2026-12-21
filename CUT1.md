@@ -5,7 +5,7 @@
 | Roles | every member of the group `kermanich` may do everything |
 | Opening pull requests | the console commits to a new branch and shows its name |
 | Signed commits | considered in [`spec1.md`](spec1.md), section 2 |
-| Single sign-on | login of the server, through `kermanich ui` |
+| Single sign-on | built: a sign-in provider of the core (OpenID Connect), next to the login of the server through `kermanich ui`. Needs the role `viewer` in `/`, because the console has one picture for all |
 | TLS | loopback only, with `ssh -L` or a proxy |
 | Graph of objects | a tree by namespace and owner. Each object lists what it uses, what uses it and what it is made of |
 | Longer history of CPU and memory | one hour in the memory of the core. A restart of the core begins a new hour |

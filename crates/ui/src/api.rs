@@ -40,7 +40,7 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
     };
     Ok(match what {
         "session" => {
-            json!({"person": s.person, "seconds": s.left().as_secs(), "version": env!("CARGO_PKG_VERSION")})
+            json!({"person": s.person.name, "sso": s.person.session.is_some(), "token": s.person.token, "seconds": s.left().as_secs(), "version": env!("CARGO_PKG_VERSION")})
         }
         "object" => {
             let (namespace, label) = object()?;
@@ -158,6 +158,7 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
         "commit" => change::commit(c, &s.person, j).await?,
         "show" => change::show(c, j).await?,
         "revert" => change::revert(c, j).await?,
+        _ if let Some(r) = crate::signin::computer(c, s, what, j).await => r?,
         _ => match more::call(c, s, what, j).await {
             Some(r) => r?,
             None => return Err(Fault::new("NotFound", "there is no such question").into()),

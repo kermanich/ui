@@ -12,6 +12,7 @@ import { learn, role, roles } from "./rights.js";
 import { rollouts } from "./rollouts.js";
 import { object } from "./object.js";
 import { change, commits, followed } from "./change.js";
+import { back, computer, offer, waits } from "./signin.js";
 
 const PAGES = { "": overview, objects, object, change, commits, follow: followed, activity, rollouts, machines, machine: machines, cloud, decide, alerts };
 const NAV = [["", "Overview", "o"], ["objects", "Objects", "b"], ["commits", "Changes", "c"], ["rollouts", "Rollouts", "r"], ["machines", "Machines", "m"], ["cloud", "Clouds", "l"], ["activity", "Activity", "a"]];
@@ -118,11 +119,16 @@ async function help() {
   if (document.querySelector("dialog")) return;
   const row = (k, t) => [h("dt", {}, k.split(" ").map((x) => h("kbd", {}, x))), h("dd", {}, t)];
   const who = h("p", {}, "…");
+  const other = h("button", { hidden: true }, "Another computer");
   const d = dialog("Keys and session", h("dl", { class: "keys" }, row("/", "find an object"),
     NAV.map(([, t, k]) => row(`g ${k}`, t.toLowerCase())), row("j k", "down and up in a list"), row("Enter", "open"), row("Esc", "close, or leave a field"), row("?", "this window")),
-    who, h("div", { class: "buttons" }, act("Sign out", async () => { await ask("logout").catch(() => {}); d.close(); signedOut(); })));
+    who, h("div", { class: "buttons" }, other, act("Sign out", async () => { await ask("logout").catch(() => {}); d.close(); signedOut(); })));
   const s = await ask("session").catch(() => null);
-  if (s) fill(who, `You are ${s.person}. The audit log shows you as “${s.person} (ui)”. This session ends in ${Math.round(s.seconds / 360) / 10} h at the latest. `, rights());
+  if (s?.sso) {
+    other.hidden = false;
+    other.addEventListener("click", () => { d.close(); computer(s.token); });
+  }
+  if (s) fill(who, `You are ${s.person}. The audit log shows you as “${s.person} (${s.sso ? "sso" : "ui"})”. This session ends in ${Math.round(s.seconds / 360) / 10} h at the latest. `, rights());
 }
 function rights() {
   const l = roles();
@@ -151,18 +157,20 @@ document.addEventListener("keydown", (e) => {
   else page?.key?.(e);
 });
 
-function welcome(why) {
+function welcome(why, more, now) {
   page?.leave?.();
   page = null;
   document.querySelectorAll("dialog").forEach((d) => d.close());
+  const provider = h("div");
+  if (!more) offer(provider, now);
   const code = h("input", { placeholder: "Code", "aria-label": "Code from the command line", spellcheck: "false", autocomplete: "off" });
   fill(document.body, h("main", { class: "welcome" }, h("img", { src: "/icon.svg", alt: "", width: 44, height: 44 }), h("h1", {}, "Sign in to kermanich"),
-    why ? h("p", { class: "fault" }, why) : null,
+    why ? h("p", { class: "fault" }, why) : null, more ?? null, provider,
     h("p", {}, "On the server, as root or as a member of the group ", h("code", {}, "kermanich"), ":"), h("pre", {}, "kermanich ui"),
     h("p", {}, "Open the link that it prints, or paste the code here. There is no password: the server knows who runs the command."),
     h("form", { on: { submit: (e) => { e.preventDefault(); enter(code.value.trim().replace(/^.*#login=/, "")); } } }, code, h("button", { class: "main" }, "Sign in"))));
   document.title = "Sign in – kermanich";
-  code.focus();
+  if (!matchMedia("(pointer: coarse)").matches) code.focus();
 }
 async function enter(code) {
   try {
@@ -190,5 +198,12 @@ window.addEventListener("error", (e) => toast("Something went wrong in this page
 window.addEventListener("unhandledrejection", (e) => { if (e.reason?.name !== "AbortError") toast(e.reason?.text ?? "Something went wrong in this page", e.reason?.fix ?? e.reason?.message, true); });
 const code = location.hash.match(/^#login=(.+)$/);
 if (code) enter(code[1]);
-else if (token()) start();
-else welcome();
+else if (location.pathname === "/signin") {
+  welcome(null, h("p", { class: "loading" }, "Signing in…"));
+  back().then((r) => {
+    if (!r) start();
+    else if (r.waits) welcome(null, waits(r.waits));
+    else welcome(r.why);
+  });
+} else if (token()) start();
+else welcome(null, null, location.hash === "#signin");

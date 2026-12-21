@@ -1,5 +1,5 @@
 //! `kermanich-ui`. No options; paths come from the environment.
-use kermanich_ui::{Console, config, sign_in, web};
+use kermanich_ui::{Console, config, sign_in, signin, web};
 use std::{
     env, fs,
     os::unix::fs::{FileTypeExt, PermissionsExt},
@@ -39,6 +39,7 @@ async fn run() -> Result<(), String> {
     let l = login_socket(&login).map_err(|e| format!("cannot use {}: {e}", login.display()))?;
     eprintln!("ui: listening on http://{listen}. `kermanich ui` signs in");
     tokio::spawn(c.live.clone().run());
+    tokio::spawn(signin::watch(c.clone()));
     let mut stop = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     tokio::select! {
         r = web::serve(c.clone(), http) => r.map_err(|e| e.to_string()),

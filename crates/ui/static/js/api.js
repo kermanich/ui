@@ -30,12 +30,13 @@ export async function ask(what, body = {}, signal) {
   }
   const j = await r.json().catch(() => ({}));
   if (r.ok) return j;
-  if (r.status === 401 && what !== "login") signedOut();
+  if (r.status === 401 && what !== "login" && !what.startsWith("signin")) signedOut();
   throw new Fault(j.code ?? "Odd", j.text ?? `the console answered ${r.status}`, j.fix);
 }
+export const keep = (t) => localStorage.setItem(KEY, t);
 export async function signIn(code) {
   const j = await ask("login", { code });
-  localStorage.setItem(KEY, j.token);
+  keep(j.token);
   return j;
 }
 /** Changes something, and says what came of it. */

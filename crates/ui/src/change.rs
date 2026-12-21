@@ -3,7 +3,7 @@
 //!
 //! A commit stands on the commit that was planned, and the plan is made again right before it. If
 //! either has changed, nothing is written and the person looks again.
-use crate::{Console, config::Writable, json, web::No};
+use crate::{Console, config::Writable, json, session::Who, web::No};
 use kermanich_file::{Files, Read, edit};
 use kermanich_gitsync::git::{Entry, Failed, HEAD, Mirror, is_commit};
 use kermanich_model::Value;
@@ -154,7 +154,7 @@ fn moved(branch: &str) -> No {
         .into()
 }
 
-pub async fn plan(c: &Console, person: &str, j: &Json) -> Result<Json> {
+pub async fn plan(c: &Console, person: &Who, j: &Json) -> Result<Json> {
     let d = draft(j)?;
     let (s, files) = drafted(c, &d).await?;
     let mut out = plans(c, person, &d, &s, files).await?;
@@ -176,7 +176,7 @@ fn reached<'a>(d: &Draft, s: &'a Source) -> Result<(Vec<&'a SourceTarget>, Vec<&
 /// A commit carries the credentials of the console, so the core has to say that this person may deploy.
 /// This is about the targets as they are now. For the files as they will be, the core looks at the role
 /// when it plans them in the name of the person.
-async fn may_deploy(c: &Console, person: &str, d: &Draft, s: &Source) -> Result<()> {
+async fn may_deploy(c: &Console, person: &Who, d: &Draft, s: &Source) -> Result<()> {
     let (mine, others) = reached(d, s)?;
     let mut namespaces: BTreeSet<String> = mine.iter().map(|t| t.namespace.clone()).collect();
     let known = |p: &str| s.targets.iter().any(|t| p.strip_prefix(&t.folder) == Some("/target.yaml"));
@@ -196,7 +196,7 @@ async fn may_deploy(c: &Console, person: &str, d: &Draft, s: &Source) -> Result<
 }
 /// Plans of every target of this installation that the change reaches. Others are only named.
 /// They are asked for in the name of the person, because planning needs the role for it.
-async fn plans(c: &Console, person: &str, d: &Draft, s: &Source, files: Files) -> Result<Json> {
+async fn plans(c: &Console, person: &Who, d: &Draft, s: &Source, files: Files) -> Result<Json> {
     let (mine, others) = reached(d, s)?;
     let mut all = vec![];
     for t in mine {
@@ -351,7 +351,7 @@ async fn ordinary(m: &Mirror, base: &str, path: &str) -> Result<Option<Entry>> {
     Ok(None)
 }
 
-pub async fn commit(c: &Console, person: &str, j: &Json) -> Result<Json> {
+pub async fn commit(c: &Console, person: &Who, j: &Json) -> Result<Json> {
     let d = draft(j)?;
     let w = may_write(c, &d.repository)?;
     let direct = j["direct"].as_bool().unwrap_or(false);
@@ -397,8 +397,8 @@ pub async fn commit(c: &Console, person: &str, j: &Json) -> Result<Json> {
     for (target, hash) in &now {
         text += &format!("Kermanich-Plan: {target} {hash}\n");
     }
-    let id = write(c, &m, &d, person, &text).await?;
-    let branch = if direct { s.branch.clone() } else { branch_for(person, &subject, &id[..8]) };
+    let id = write(c, &m, &d, &person.name, &text).await?;
+    let branch = if direct { s.branch.clone() } else { branch_for(&person.name, &subject, &id[..8]) };
     let to = format!("{id}:refs/heads/{branch}");
     if direct {
         // As late as possible: nothing can be taken back after the push.

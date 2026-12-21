@@ -3,6 +3,7 @@
 //! There are no cookies. A browser sends those by itself, also when another page asks it to, and it
 //! shares them between all ports of `localhost`. The token travels only where our own page puts it.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use kermanich_proto::signin::Word;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -17,7 +18,7 @@ pub const LONGEST: Duration = Duration::from_secs(12 * 3600);
 const UNUSED: Duration = Duration::from_secs(30 * 60);
 const MOST: usize = 1000;
 
-type Key = [u8; 32];
+pub type Key = [u8; 32];
 fn key(secret: &str) -> Key {
     Sha256::digest(secret.as_bytes()).into()
 }
@@ -27,9 +28,20 @@ fn random() -> String {
     URL_SAFE_NO_PAD.encode(b)
 }
 
+/// Who sits at a browser.
+pub struct Who {
+    pub name: String,
+    pub groups: Vec<String>,
+    /// For somebody from the sign-in provider: what the core knows this sign-in by. It is never shown.
+    pub session: Option<Word>,
+    /// Where other computers find the cores.
+    pub token: Option<String>,
+}
+
 pub struct Session {
-    pub person: String,
+    pub person: Who,
     started: Instant,
+    longest: Duration,
     used: Mutex<Instant>,
     /// Open streams. While there are some, the session is in use.
     streams: Arc<()>,
@@ -37,7 +49,7 @@ pub struct Session {
 }
 impl Session {
     pub fn left(&self) -> Duration {
-        LONGEST.saturating_sub(self.started.elapsed())
+        self.longest.saturating_sub(self.started.elapsed())
     }
     fn valid(&self) -> bool {
         let idle = self.used.lock().unwrap().elapsed() > UNUSED && Arc::strong_count(&self.streams) == 1;
@@ -71,6 +83,8 @@ pub struct Sessions {
     /// Only hashes are kept, so a picture of this memory lets nobody in.
     codes: Mutex<HashMap<Key, (String, Instant)>>,
     open: Mutex<HashMap<Key, Arc<Session>>>,
+    /// Sign-ins that have ended here, and the core does not know it yet.
+    ended: Mutex<Vec<Word>>,
 }
 impl Sessions {
     /// A code that signs this person in, once.
@@ -87,10 +101,14 @@ impl Sessions {
         if at.elapsed().as_secs() >= CODE_SECONDS.into() {
             return None;
         }
+        self.open(Who { name: person, groups: vec![], session: None, token: None }, LONGEST)
+    }
+    pub fn open(&self, person: Who, longest: Duration) -> Option<(String, Arc<Session>)> {
         let token = random();
         let now = Instant::now();
         let s = Session {
             person,
+            longest,
             started: now,
             used: Mutex::new(now),
             streams: Arc::default(),
@@ -98,7 +116,7 @@ impl Sessions {
         };
         let s = Arc::new(s);
         let mut all = self.open.lock().unwrap();
-        all.retain(|_, s| s.valid());
+        all.retain(|_, s| s.valid() || self.over(s));
         if all.len() >= MOST {
             return None;
         }
@@ -110,7 +128,7 @@ impl Sessions {
         let k = key(token);
         let s = all.get(&k)?.clone();
         if !s.valid() {
-            s.over.send_replace(true);
+            self.over(&s);
             all.remove(&k);
             return None;
         }
@@ -122,9 +140,9 @@ impl Sessions {
         let mut all = self.open.lock().unwrap();
         let before = all.len();
         all.retain(|_, s| {
-            let stays = person.is_some_and(|p| p != s.person);
+            let stays = person.is_some_and(|p| p != s.person.name || s.person.session.is_some());
             if !stays {
-                s.over.send_replace(true);
+                self.over(s);
             }
             stays
         });
@@ -133,6 +151,34 @@ impl Sessions {
     }
     pub fn end(&self, token: &str) {
         if let Some(s) = self.open.lock().unwrap().remove(&key(token)) {
+            self.over(&s);
+        }
+    }
+    /// Ends what runs in it. Always false.
+    fn over(&self, s: &Session) -> bool {
+        s.over.send_replace(true);
+        s.person.session.iter().for_each(|w| self.again(w.clone()));
+        false
+    }
+    /// The core will hear that this has ended. It would also end there by itself, later.
+    pub fn again(&self, w: Word) {
+        let mut l = self.ended.lock().unwrap();
+        if l.len() < MOST {
+            l.push(w);
+        }
+    }
+    pub fn take_ended(&self) -> Vec<Word> {
+        std::mem::take(&mut self.ended.lock().unwrap())
+    }
+    /// Everybody from the sign-in provider. Those that nobody uses any more end here.
+    pub fn from_provider(&self) -> Vec<(Key, Word)> {
+        let mut all = self.open.lock().unwrap();
+        all.retain(|_, s| s.valid() || self.over(s));
+        all.iter().filter_map(|(k, s)| Some((*k, s.person.session.clone()?))).collect()
+    }
+    /// The core has ended it already.
+    pub fn drop_one(&self, k: &Key) {
+        if let Some(s) = self.open.lock().unwrap().remove(k) {
             s.over.send_replace(true);
         }
     }
@@ -147,7 +193,7 @@ mod tests {
         let code = s.code("alice");
         let (token, a) = s.sign_in(&code).unwrap();
         assert!(s.sign_in(&code).is_none() && s.sign_in("").is_none());
-        assert_eq!(s.find(&token).unwrap().person, "alice");
+        assert_eq!(s.find(&token).unwrap().person.name, "alice");
         assert!(s.find("other").is_none());
         let late = s.code("alice");
         tokio::time::advance(Duration::from_secs(121)).await;

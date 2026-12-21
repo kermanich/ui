@@ -7,13 +7,14 @@ pub mod json;
 pub mod live;
 pub mod more;
 pub mod session;
+pub mod signin;
 pub mod streams;
 pub mod web;
 
 use config::Config;
 use kermanich_proto::{Fault, client::Request, web as sign, wire};
 use live::Live;
-use session::{CODE_SECONDS, Sessions};
+use session::{CODE_SECONDS, Sessions, Who};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     net::UnixListener,
@@ -54,8 +55,12 @@ impl Console {
         })
     }
     /// The question in the name of the person who is signed in. The core checks that we may do this.
-    pub fn as_person(person: &str, request: Request) -> Request {
-        Request::As { person: person.into(), request: Box::new(request) }
+    pub fn as_person(person: &Who, request: Request) -> Request {
+        let request = Box::new(request);
+        match &person.session {
+            Some(s) => Request::AsSignedIn { session: s.clone(), request },
+            None => Request::As { person: person.name.clone(), request },
+        }
     }
 }
 

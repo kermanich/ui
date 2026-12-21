@@ -208,8 +208,14 @@ async fn answer(c: &Console, s: &Session, q: Request) -> Result<Json, No> {
                 json!({"person": g.person, "namespace": g.namespace, "role": g.role.name(), "by": g.by,
                     "since": g.since})
             };
-            let mine: Json = l.iter().filter(|g| g.person == s.person).map(grant).collect();
-            Ok(json!({"person": s.person, "open": l.is_empty() || s.person == "root", "grants": mine,
+            let of = |g: &&GrantView| {
+                let group = g.person.strip_prefix("group:");
+                g.person == s.person.name || group.is_some_and(|n| s.person.groups.iter().any(|x| x == n))
+            };
+            // Somebody from the provider has only what a role gives.
+            let open = s.person.session.is_none() && (l.is_empty() || s.person.name == "root");
+            let mine: Json = l.iter().filter(of).map(grant).collect();
+            Ok(json!({"person": s.person.name, "open": open, "grants": mine,
                 "all": l.iter().map(grant).collect::<Json>()}))
         }
         Reply::Cluster(ClusterReply::Token(t)) => Ok(json!({"token": t})),

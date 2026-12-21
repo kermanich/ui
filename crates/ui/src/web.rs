@@ -49,6 +49,7 @@ const FILES: &[(&str, &str, &[u8])] = files![
     "js/rights.js" "text/javascript; charset=utf-8",
     "js/rollouts.js" "text/javascript; charset=utf-8",
     "js/runs.js" "text/javascript; charset=utf-8",
+    "js/signin.js" "text/javascript; charset=utf-8",
     "js/store.js" "text/javascript; charset=utf-8",
     "js/terminal.js" "text/javascript; charset=utf-8",
     "vendor/addon-fit.mjs" "text/javascript; charset=utf-8",
@@ -204,7 +205,8 @@ async fn route(c: Arc<Console>, r: Request<Incoming>, nonce: &str) -> Result<Ans
 }
 
 fn page(path: &str, h: &HeaderMap, nonce: &str) -> Result<Answer, No> {
-    if path == "/" {
+    // The sign-in provider sends browsers to the second one.
+    if path == "/" || path == "/signin" {
         let mut a = Response::new(Full::new(Bytes::from(INDEX.replace("@NONCE@", nonce))));
         a.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(HTML));
         return Ok(a);
@@ -238,8 +240,9 @@ async fn call(c: Arc<Console>, what: &str, r: Request<Incoming>) -> Result<Answe
     let token = token.and_then(|t| t.strip_prefix("Bearer ")).unwrap_or_default().to_owned();
     let session: Option<Arc<Session>> = c.sessions.find(&token);
     // A new link counts also in a browser that is signed in, perhaps as somebody else.
-    let session = session.filter(|_| what != "login");
-    if session.is_none() && what != "login" {
+    let stranger = ["login", "signin", "signin-begin", "signin-finish"].contains(&what);
+    let session = session.filter(|_| !stranger);
+    if session.is_none() && !stranger {
         return Err(signed_out());
     }
     let most = if api::takes_drafts(what) { DRAFT } else { SMALL };
@@ -253,6 +256,9 @@ async fn call(c: Arc<Console>, what: &str, r: Request<Incoming>) -> Result<Answe
     let j: Json = serde_json::from_slice(&body)
         .map_err(|_| no(StatusCode::BAD_REQUEST, "BadRequest", "this is not valid JSON"))?;
     let Some(s) = session else {
+        if let Some(r) = crate::signin::stranger(&c, what, &j).await {
+            return r.map(|j| reply(StatusCode::OK, &j));
+        }
         let code = j["code"].as_str().unwrap_or_default();
         let (token, s) = c.sessions.sign_in(code).ok_or_else(|| {
             let f = Fault::new("BadCode", "this link has been used or is too old")
@@ -260,7 +266,7 @@ async fn call(c: Arc<Console>, what: &str, r: Request<Incoming>) -> Result<Answe
             No(StatusCode::UNAUTHORIZED, f)
         })?;
         let left = s.left().as_secs();
-        return Ok(reply(StatusCode::OK, &json!({"token": token, "person": s.person, "seconds": left})));
+        return Ok(reply(StatusCode::OK, &json!({"token": token, "person": s.person.name, "seconds": left})));
     };
     if what == "logout" {
         c.sessions.end(&token);

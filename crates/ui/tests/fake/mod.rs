@@ -8,6 +8,7 @@ use kermanich_proto::{
     client::*,
     look::{Question, Told},
     node::SessionEvent,
+    signin,
     wire::{self, Early},
 };
 use sha2::{Digest, Sha256};
@@ -37,6 +38,12 @@ pub struct Core {
     /// Takes questions about the status and never answers, as a program that hangs.
     pub hangs: std::sync::atomic::AtomicBool,
     pub grants: Mutex<Vec<kermanich_proto::cluster::GrantView>>,
+    /// Address of the console. Empty: there is no sign-in provider.
+    pub provider: Mutex<String>,
+    /// The provider knows the person at the browser, and the core does not.
+    pub unknown: std::sync::atomic::AtomicBool,
+    /// Sign-ins that hold.
+    pub signed_in: Mutex<Vec<String>>,
 }
 pub fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git").arg("-C").arg(dir).args(args).output().expect("git");
@@ -82,6 +89,53 @@ impl Core {
             let _ = wire::serve_talk::<Request, Input, Reply, _, _>(l, f).await;
         })
     }
+    fn sign_in(&self, q: signin::Request) -> Result<signin::Reply, Fault> {
+        use signin::{Reply, Request, Word};
+        let (console, mut all) = (self.provider.lock().unwrap().clone(), self.signed_in.lock().unwrap());
+        let has = |w: &Word| all.contains(&w.0);
+        let gone = || Fault::new("SignedOut", "this sign-in has ended");
+        Ok(match q {
+            Request::Offer => {
+                Reply::Offer((!console.is_empty()).then(|| ("https://id.example.com".into(), console)))
+            }
+            // The provider sends the browser back at once.
+            Request::Begin { proof } => Reply::Go {
+                address: format!("{console}/signin?state={proof}&code=c&iss=https%3A%2F%2Fid.example.com"),
+            },
+            Request::Finish { state, code, proof, .. } => {
+                let hash: String = Sha256::digest(&proof.0).iter().map(|b| format!("{b:02x}")).collect();
+                if state != hash || code.0 != "c" {
+                    return Err(Fault::new("SignInEnded", "this sign-in began in another browser")
+                        .fix("sign in again"));
+                }
+                if self.unknown.load(Ordering::SeqCst) {
+                    return Ok(Reply::Unknown { code: "BCDF-GHJK".into() });
+                }
+                let session = Word(format!("core-{}", all.len()));
+                all.push(session.0.clone());
+                let until =
+                    std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64 + 3_600_000;
+                let groups = vec!["ops".into()];
+                Reply::In { session, person: "ann".into(), groups, until, token: Some("kj1.where".into()) }
+            }
+            Request::Ended { sessions } => {
+                Reply::Ended(sessions.iter().enumerate().filter(|(_, w)| !has(w)).map(|x| x.0).collect())
+            }
+            Request::End { session } => {
+                all.retain(|w| *w != session.0);
+                Reply::Done
+            }
+            Request::LookAt { session, code } => match (has(&session), code == "BCDF-GHJK") {
+                (false, _) => return Err(gone()),
+                (_, false) => return Err(Fault::new("BadCode", "no computer waits with this code")),
+                _ => Reply::Computer { name: "laptop".into(), fingerprint: "SHA256:x".into() },
+            },
+            Request::Allow { session, .. } if has(&session) => {
+                Reply::Allowed { person: "ann".into(), until: 1 }
+            }
+            _ => return Err(gone()),
+        })
+    }
     /// As `people.rs` of the core decides it.
     fn need_developer(&self, who: &str, namespace: &str) -> Result<(), Fault> {
         let grants = self.grants.lock().unwrap();
@@ -115,6 +169,13 @@ impl Core {
     ) -> Result<Reply, Fault> {
         let (who, q) = match q {
             Request::As { person, request } => (person, *request),
+            Request::AsSignedIn { session, request } => {
+                if !self.signed_in.lock().unwrap().contains(&session.0) {
+                    return Err(Fault::new("SignedOut", "this sign-in has ended"));
+                }
+                ("ann (sso)".into(), *request)
+            }
+            Request::SignIn(q) => return self.sign_in(q).map(Reply::SignIn),
             q => (String::new(), q),
         };
         let note = |t: &str| self.done.lock().unwrap().push(format!("{who}: {t}"));

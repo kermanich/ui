@@ -34,6 +34,7 @@ async fn main() {
             all.push(b);
         }
     }
+    *core.provider.lock().unwrap() = format!("http://127.0.0.1:{}", a[0]);
     let client = dir.join("client.sock");
     core.start(&client);
     let mut config = kermanich_ui::config::Config::default();
@@ -41,6 +42,7 @@ async fn main() {
     let l = tokio::net::TcpListener::bind(config.listen).await.unwrap();
     let c = kermanich_ui::Console::new(config, client, dir.join("data"));
     tokio::spawn(c.live.clone().run());
+    tokio::spawn(kermanich_ui::signin::watch(c.clone()));
     tokio::spawn(kermanich_ui::web::serve(c.clone(), l));
     // Something always changes, as it does in an installation of this size.
     let mut i = 0;

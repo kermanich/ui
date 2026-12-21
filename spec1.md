@@ -96,7 +96,7 @@ Each node reads counters of CPU, memory, disk and out-of-memory kills from contr
 | Git credentials | own ones for the console, in a file of its own. The core keeps its read-only access. Writing is off until `commits` is set |
 | A stolen session | ends after 12 hours, or 30 minutes without use, or with a restart of the console. Signing out ends open terminals too |
 
-**One name per person.** `kermanich ui` asks the console for a link over a Unix socket. The kernel tells who is calling. The link holds a code that works once, for two minutes. The session belongs to that login, and the core writes `alice (ui)`. The core takes a name only from the system user `kermanich-ui`. So the console must be trusted to tell the truth, and whoever becomes that user can act under every name. A person with root on the server can do that, and could before.
+**One name per person.** `kermanich ui` asks the console for a link over a Unix socket. The kernel tells who is calling. The link holds a code that works once, for two minutes. The session belongs to that login, and the core writes `alice (ui)`. The core takes a name only from the system user `kermanich-ui`. So the console must be trusted to tell the truth, and whoever becomes that user can act under every name. A person with root on the server can do that, and could before. People from a sign-in provider are different: for them the console gives the core the word of their sign-in with each change, the core looks up who that is, and writes `ann (sso)`. The console cannot name one of them without that word.
 
 **Not safe yet**
 

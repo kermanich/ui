@@ -17,7 +17,9 @@ ssh -L 7600:127.0.0.1:7600 server      # when the server is another machine
 kermanich ui                           # on the server: prints a link that works once, for 2 minutes
 ```
 
-`kermanich ui` works for root and for members of the group `kermanich`. The audit log shows their login with `(ui)` behind it. **Without roles every member may do everything.** The first `kermanich role grant` ends that. Buttons that a role does not allow stay in sight and say which role is needed. The core decides, not the page. A signature for a loss is made with `kermanich sign` on the machine of the key, never in the browser.
+`kermanich ui` works for root and for members of the group `kermanich`. The audit log shows their login with `(ui)` behind it. **Without roles every member may do everything.** The first `kermanich role grant` ends that. For people from a sign-in provider it never holds: they have only what a role gives. Buttons that a role does not allow stay in sight and say which role is needed. The core decides, not the page. A signature for a loss is made with `kermanich sign` on the machine of the key, never in the browser.
+
+If the installation has a sign-in provider, the first page has a button for it. The provider sends the browser to `/signin`. How to set it up is in the [README of `core`](https://github.com/kermanich/core#let-people-sign-in). The console must be open at exactly the address that was given as `--console`; for `http://localhost:7600` that is `localhost`, not `127.0.0.1`. The log shows these people with `(sso)`.
 
 Keys: `/` finds an object, `?` shows all keys.
 
