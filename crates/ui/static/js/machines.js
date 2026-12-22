@@ -112,7 +112,7 @@ export function machines(el, q) {
     if (!gone && mine === turn) timer = setTimeout(load, 3000);
   };
   const draw = (all, m, on) => {
-    const order = ["lost", "blocked", "joining", "unreachable", "silent", "draining", "drained", "ready", "dead"], list = all.filter((n) => !only || n.name === only).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.name.localeCompare(b.name, "en", { numeric: true }));
+    const order = ["lost", "barred", "blocked", "joining", "unreachable", "silent", "draining", "drained", "ready", "off", "dead"], list = all.filter((n) => !only || n.name === only).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.name.localeCompare(b.name, "en", { numeric: true }));
     const nodeOf = (n) => now.status?.nodes?.find((x) => x.name === n.name);
     const ready = all.filter((n) => n.state === "ready").length;
     dn([list, list.map((n) => nodeOf(n)?.platform)], () => [only ? null : h("div", { class: "tools" }, h("h2", {}, `${count(all.length, "machine")} for copies, ${ready} ready`), h("div", { class: "right" }, guard(h("button", { on: { click: () => add("node", load) } }, "Add a machine…"), "owner", "/"))),
