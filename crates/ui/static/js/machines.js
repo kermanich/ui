@@ -16,6 +16,7 @@ const STATE = {
   unreachable: ["wait", "not reachable", "The core does not hear it, but another machine still does. So it is running, and nothing is moved."],
   lost: ["bad", "lost", "Programs without a disk have been started on other machines. Whatever has a volume here waits: it could still be running."],
   dead: ["off", "off, says a person", "Its volumes count as free. If it comes back, its old copies are stopped first."],
+  locked: ["bad", "keys do not open", "It gets nothing new, and nothing is moved. It has no new secrets or certificates, and may not reach other machines. This ends by itself when its keys open."],
   blocked: ["bad", "shut out", "It is not let in until a person ends this."],
 };
 const known = (n) => STATE[n.state] ?? ["busy", n.state, ""];
@@ -112,7 +113,7 @@ export function machines(el, q) {
     if (!gone && mine === turn) timer = setTimeout(load, 3000);
   };
   const draw = (all, m, on) => {
-    const order = ["lost", "barred", "blocked", "joining", "unreachable", "silent", "draining", "drained", "ready", "off", "dead"], list = all.filter((n) => !only || n.name === only).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.name.localeCompare(b.name, "en", { numeric: true }));
+    const order = ["lost", "barred", "blocked", "locked", "joining", "unreachable", "silent", "draining", "drained", "ready", "off", "dead"], list = all.filter((n) => !only || n.name === only).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.name.localeCompare(b.name, "en", { numeric: true }));
     const nodeOf = (n) => now.status?.nodes?.find((x) => x.name === n.name);
     const ready = all.filter((n) => n.state === "ready").length;
     dn([list, list.map((n) => nodeOf(n)?.platform)], () => [only ? null : h("div", { class: "tools" }, h("h2", {}, `${count(all.length, "machine")} for copies, ${ready} ready`), h("div", { class: "right" }, guard(h("button", { on: { click: () => add("node", load) } }, "Add a machine…"), "owner", "/"))),

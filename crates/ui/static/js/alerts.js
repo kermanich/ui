@@ -8,6 +8,7 @@ export function alarm(a, ...buttons) {
   const kind = a.ended ? "off" : a.urgent ? "bad" : "wait";
   return h("li", { class: `card ${kind === "off" ? "" : kind}` },
     h("div", {}, sign(kind, a.ended ? "over" : a.urgent ? "urgent" : null, !a.ended && !a.urgent), h("b", {}, ticks(a.text)), h("span", { class: "dim right" }, when(a.since))),
+    !a.ended && a.away ? h("p", { class: "dim" }, "Not seen any more since ", at(a.away), ". It is over when that lasts five minutes.") : null,
     a.ended ? null : h("p", { class: "next" }, h("b", {}, "Next: "), ticks(a.next)),
     buttons.length ? h("div", { class: "buttons" }, buttons) : null);
 }

@@ -221,7 +221,7 @@ fn runs() -> Vec<RunView> {
 }
 pub fn nodes() -> Vec<NodeView> {
     let states =
-        ["ready", "ready", "joining", "draining", "silent", "unreachable", "lost", "dead", "blocked"];
+        ["ready", "ready", "joining", "draining", "silent", "unreachable", "lost", "dead", "blocked", "locked"];
     let node = |(i, s): (usize, &&str)| NodeView {
         name: format!("n{}", i + 1),
         id: format!("id-{i}"),
@@ -415,6 +415,7 @@ pub fn alerts() -> AlertsView {
         urgent,
         since: now - 3_600_000,
         ended,
+        away: 0,
     };
     let to = |name: &str, kind: &str, last, wrong: Option<&str>| ReceiverView {
         name: name.into(),
