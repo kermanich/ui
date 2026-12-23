@@ -40,7 +40,7 @@ pub async fn call(c: &Console, s: &Session, what: &str, j: &Json) -> Result<Json
     };
     Ok(match what {
         "session" => {
-            json!({"person": s.person.name, "sso": s.person.session.is_some(), "token": s.person.token, "seconds": s.left().as_secs(), "version": env!("CARGO_PKG_VERSION")})
+            json!({"person": s.person.name, "sso": s.person.session.is_some(), "token": s.person.token, "seconds": s.left().as_secs(), "version": kermanich_proto::version::shown()})
         }
         "object" => {
             let (namespace, label) = object()?;

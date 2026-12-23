@@ -164,7 +164,7 @@ export function change(el, q) {
       }, keydown: (e) => { if (e.key === "Enter") input.blur(); } } });
       input.value = value === undefined || value === null ? "" : String(value);
       input.was = input.value;
-      return h("label", { class: "field" }, h("span", { title: name }, shown), input, h("small", {}, d.about, place ? h("span", { class: "dim" }, ` ${place[0]}:${place[1]}`) : null));
+      return h("label", { class: "field" }, h("span", { title: name }, shown), input, h("small", {}, d.about, place ? h("span", { class: "dim" }, ` ${place[0]}:${place[1]}${place[2]}`) : null));
     };
     const basic = list.filter((x) => at(x.p) !== undefined), rest = list.filter((x) => at(x.p) === undefined);
     fill(form, h("h2", {}, "Fields of ", h("b", {}, label)), h("p", {}, "Write changes to ", own), many ? h("p", { class: "note" }, "These targets use the same package: ", shared.users.map((u) => `${u.folder} (${u.installation})`).join(", ")) : null,

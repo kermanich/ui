@@ -258,7 +258,8 @@ pub async fn form(c: &Console, j: &Json) -> Result<Json> {
     let Some(o) = l.objects.iter().find(|o| o.kind == kind && o.name == name) else {
         return bad("NotFound", format!("{kind}/{name} is not in the files of this target"));
     };
-    let places: BTreeMap<&String, Json> = o.sources.iter().map(|(k, (f, l))| (k, json!([f, l]))).collect();
+    let places: BTreeMap<&String, Json> =
+        o.sources.iter().map(|(k, (f, l))| (k, json!([f, l, o.set_in(k)]))).collect();
     let files = here.iter().map(|f| json!({"path": f, "own": inside(f, &d.folder), "users": users(&s, f)}));
     Ok(json!({"spec": json::of(&o.spec), "file": o.file, "line": o.line, "places": places,
         "files": files.collect::<Json>(), "definition": kermanich_types::get(&kind).map(json::definition)}))
@@ -282,6 +283,19 @@ pub async fn edit(c: &Console, j: &Json) -> Result<Json> {
             let old = std::str::from_utf8(&files[f]);
             let old = old.map_err(|_| Fault::new("Broken", format!("{f} is not text")))?;
             let p: Vec<&str> = path.iter().map(String::as_str).collect();
+            // Written over, it would be the same for every target, and the parameter would do nothing any more.
+            let package = f.rsplit_once('/').map_or("", |x| x.0);
+            let seen =
+                if own { Default::default() } else { kermanich_file::look_at_package(package, &files) };
+            let o = seen.objects.iter().find(|o| o.kind == kind && o.name == name);
+            if let Some(g) = o.and_then(|o| o.given_at(&path.join(".")).first().map(|g| g.name.clone())) {
+                let what = format!("`{}` comes from the parameter `{g}` of {package}", path[1..].join("."));
+                let fix = format!(
+                    "set `{g}` in {}/target.yaml, or change the value only for this target",
+                    d.folder
+                );
+                return Err(Fault::new("CannotEdit", what).fix(fix).into());
+            }
             let definition = kermanich_types::get(&kind);
             let new = edit::set(f, old, (&kind, &name), &p, value.as_ref(), definition).map_err(broken)?;
             (f.clone(), new)

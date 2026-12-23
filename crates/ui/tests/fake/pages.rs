@@ -220,8 +220,18 @@ fn runs() -> Vec<RunView> {
     ]
 }
 pub fn nodes() -> Vec<NodeView> {
-    let states =
-        ["ready", "ready", "joining", "draining", "silent", "unreachable", "lost", "dead", "blocked", "locked"];
+    let states = [
+        "ready",
+        "ready",
+        "joining",
+        "draining",
+        "silent",
+        "unreachable",
+        "lost",
+        "dead",
+        "blocked",
+        "locked",
+    ];
     let node = |(i, s): (usize, &&str)| NodeView {
         name: format!("n{}", i + 1),
         id: format!("id-{i}"),
@@ -251,6 +261,7 @@ fn cloud() -> CloudStatus {
         correct: false,
         objects: 41,
         oldest_look: n - 4 * MIN,
+        kinds: Default::default(),
     };
     let drift = |path: &str, correctable| Drift {
         path: path.into(),
@@ -416,6 +427,7 @@ pub fn alerts() -> AlertsView {
         since: now - 3_600_000,
         ended,
         away: 0,
+        docs: "https://kermanich.github.io/docs/next/alerts/machine-lost".into(),
     };
     let to = |name: &str, kind: &str, last, wrong: Option<&str>| ReceiverView {
         name: name.into(),

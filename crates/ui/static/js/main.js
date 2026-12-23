@@ -57,14 +57,15 @@ function paint() {
   fill(nav, NAV.map(([p, t]) => h("a", { href: `#/${p}`, "aria-current": page?.name === p ? "page" : null }, t,
     p === "" && waits ? h("b", { class: "wait", title: `${count(waits, "thing")} waiting for a person` }, waits) : null)));
   const title = page?.title ?? "Overview";
-  document.title = `${waits ? `▲${waits} ` : broken ? "■ " : ""}${title} – ${s?.installation ?? "kermanich"}`;
+  document.title = `${waits ? `▲${waits} ` : broken ? "■ " : ""}${title} – ${s?.mode === "test" ? "TEST " : ""}${s?.installation ?? "kermanich"}`;
+  document.body.classList.toggle("test", s?.mode === "test");
   // A restart of the core or another leader takes a second or two, and is no news.
   const lost = now.online && !now.core.up && Date.now() - now.core.since > 2500;
   if (!now.online) fill(state, sign("busy", "connecting"));
   else if (!now.core.up) fill(state, lost ? sign("bad", "core not reachable") : sign("busy", "connecting"));
   else if (!s) fill(state, sign("busy", "loading"));
   else {
-    fill(state, h("span", { class: "installation" }, s.installation), waits ? sign("wait", `${waits} for you`) : null, broken ? sign("bad", `${broken} broken`) : null,
+    fill(state, s.mode === "test" ? h("b", { class: "testing", title: "This installation is for tests" }, "TEST") : null, h("span", { class: "installation" }, s.installation), waits ? sign("wait", `${waits} for you`) : null, broken ? sign("bad", `${broken} broken`) : null,
       s.settled ? sign("ok", "settled") : sign("busy", "working"));
   }
   const away = !now.online && now.status;

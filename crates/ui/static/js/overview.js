@@ -1,15 +1,15 @@
 // The first page answers four questions: is everything fine, what waits for me, what is broken and why,
 // and what has just changed.
 import { ask, change } from "./api.js";
-import { act, bytes, count, cpus, empty, fault, fill, h, link, loading, short, sign, ticks, when } from "./dom.js";
+import { act, at, bytes, count, cpus, empty, fault, fill, h, link, loading, short, sign, ticks, when } from "./dom.js";
 import { label, look, now, problems } from "./store.js";
 import { column } from "./chart.js";
 import { alarm } from "./alerts.js";
 
 export function overview(el) {
   const lead = h("section", { class: "lead" }), waits = h("section"), broken = h("section"), alarms = h("section"), moving = h("section");
-  const sources = h("section"), machines = h("section"), news = h("section");
-  fill(el, lead, h("div", { class: "columns" }, h("div", {}, waits, alarms, broken, moving, sources), h("div", {}, machines, news)));
+  const sources = h("section"), machines = h("section"), patched = h("section"), news = h("section");
+  fill(el, lead, h("div", { class: "columns" }, h("div", {}, patched, waits, alarms, broken, moving, sources), h("div", {}, machines, news)));
   let timer = 0, usage = null, entries = null, revision = null, gone = false;
 
   const slow = async () => {
@@ -39,7 +39,7 @@ export function overview(el) {
     const w = s.waits ?? [], p = problems();
     const active = [...now.objects.values()].filter((o) => look(o) === "busy");
     const gone = (s.sources ?? []).filter((x) => x.state === "Detached");
-    const held = (s.sources ?? []).filter((x) => !["Applied", "New", "Detached"].includes(x.state));
+    const held = (s.sources ?? []).filter((x) => !["Applied", "New", "Detached", "Patched"].includes(x.state));
     const away = !now.core.up;
     const title = away ? "This is what was seen last" : p.length ? `${count(p.length, "object")} ${p.length === 1 ? "is" : "are"} broken`
       : w.length ? `${count(w.length, "thing")} ${w.length === 1 ? "waits" : "wait"} for you`
@@ -47,6 +47,7 @@ export function overview(el) {
     fill(lead, h("h1", {}, sign(away ? "off" : p.length ? "bad" : w.length || held.length || (s.settled && s.alerts?.length) ? "wait" : !s.settled ? "busy" : gone.length ? "off" : "ok", null, true), title),
       h("p", { class: "facts" }, h("a", { href: "#/objects" }, `${s.objects.ready} of ${count(s.objects.total, "object")} ready`),
         s.objects.detached ? h("a", { href: "#/objects?show=off" }, `${s.objects.detached} detached`) : null, h("span", {}, `revision ${s.revision}`), h("span", {}, "seen ", when(now.core.at))));
+    fill(patched, (s.patched ?? []).map(patch));
     fill(waits, w.length ? [h("h2", {}, "Waits for you"), w.map(waiting)] : null);
     fill(broken, p.length ? [h("h2", {}, "Broken"), h("ul", { class: "cards" }, p.slice(0, 50).map((x) => h("li", { class: "card bad" },
       h("div", {}, sign("bad", null, true), link(x.namespace, x.object), h("span", { class: "dim" }, x.namespace)),
@@ -71,8 +72,16 @@ export function waiting(w) {
     h("div", { class: "buttons" }, h("a", { class: "button", href: `#/decide?id=${encodeURIComponent(w.id)}` }, w.question ? "Answer" : "Look and decide")));
 }
 
+/** Said before anything else about a target: what runs there is not what Git says. */
+function patch(x) {
+  return h("div", { class: "card patched" }, h("div", {}, h("b", {}, "Patched "), h("a", { href: `#/objects?q=${encodeURIComponent(x.namespace)}` }, x.namespace)),
+    h("p", {}, x.by ? `${count(x.changes, "change")} by ${x.by} until ${at(x.until)}. New commits wait until then.` : "Nobody can read what was changed. The target stays as it is."),
+    x.problem ? h("p", {}, x.problem) : null,
+    h("p", { class: "next" }, h("b", {}, "Next: "), h("code", {}, x.by ? "kermanich patch list" : "kermanich patch drop")));
+}
+
 const NAME = { HistoryChanged: "History rewritten" };
-const KIND = { Applied: "ok", New: "busy", Held: "bad", Refused: "bad", HistoryChanged: "wait", Detached: "off", Unreachable: "bad" };
+const KIND = { Applied: "ok", New: "busy", Held: "bad", Refused: "bad", HistoryChanged: "wait", Detached: "off", Patched: "wait", Unreachable: "bad" };
 function source(s) {
   const q = new URLSearchParams({ repository: s.repository, folder: s.folder });
   return h("div", { class: "card" },

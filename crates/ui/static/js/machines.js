@@ -9,7 +9,7 @@ import { label, now } from "./store.js";
 // state: sign, word, and what the core does about it or leaves alone.
 const STATE = {
   ready: ["ok", "ready", ""],
-  joining: ["wait", "wants to join", "It gets nothing until you have compared its key."],
+  joining: ["wait", "wants to join", "It gets nothing until you have typed its code."],
   draining: ["busy", "being emptied", "It gets nothing new. Copies move one after the other, so that every service keeps enough of them."],
   drained: ["off", "empty", "No program runs on it, so you may switch it off for your work. Volumes stay on its disks: do not erase them. It stays empty until the drain ends."],
   silent: ["busy", "silent", "The core has not heard it for a moment. Its programs go on, and nothing is moved yet."],
@@ -42,11 +42,10 @@ function dead(n, again) {
   typed.focus();
 }
 function accept(n, again) {
-  const groups = n.fingerprint.replace(/^SHA256:/, "").match(/.{1,8}/g) ?? [], last = groups.at(-1) ?? "";
-  const typed = h("input", { "aria-label": "Last eight characters", spellcheck: "false", autocomplete: "off", maxlength: 8, on: { input: () => { go.disabled = !last || typed.value.trim().toLowerCase() !== last; } } });
-  const go = act("It is the same: let it in", async () => { await ask("node-accept", { name: n.name, fingerprint: n.fingerprint }); toast(`${n.name} may join`); d.close(); again(); }, { class: "main", disabled: true });
-  const d = dialog(`Let ${n.name} in?`, h("p", {}, "Compare this with the screen of the machine. It prints “Waiting for a person to accept”, and then its key:"), h("p", { class: "print", "aria-label": `Fingerprint of ${n.name}` }, "SHA256: ", groups.slice(0, -1).map((g) => h("span", {}, g)), h("span", { class: "unsaid" }, "????????")),
-    field("The last eight", typed, "Read them from the screen of the machine. They are left out here on purpose."), h("p", { class: "dim" }, `It asks from ${n.address || "an unknown address"}. If the rest is not the same, somebody else is asking: close this, and make a new token.`), h("div", { class: "buttons" }, go, cancel(() => d)));
+  const typed = h("input", { "aria-label": "Code of the machine", spellcheck: "false", autocomplete: "off", placeholder: "XXXX-XXXX-XXXX-XXXX", on: { input: () => { go.disabled = typed.value.trim().length < 16; } } });
+  const go = act("Let it in", async () => { await ask("node-accept", { name: n.name, fingerprint: typed.value.trim() }); toast(`${n.name} may join`); d.close(); again(); }, { class: "main", disabled: true });
+  const d = dialog(`Let ${n.name} in?`, h("p", {}, "The machine shows “The code of this machine”. Read it from its screen and type it here. This page does not show it on purpose: if you cannot see that screen, you do not know who is asking."),
+    field("Its code", typed, "An agent of an older release shows only its key. Then paste all of it, with SHA256: in front."), h("p", { class: "dim" }, `It asks from ${n.address || "an unknown address"}. If the code is refused, somebody else is asking: close this, and make a new token.`), h("div", { class: "buttons" }, go, cancel(() => d)));
   typed.focus();
 }
 const command = (text) => [h("pre", { class: "command" }, text), act("Copy", () => navigator.clipboard.writeText(text).then(() => toast("Copied")))];
@@ -57,8 +56,8 @@ function add(kind, again) {
     const pairs = labels.value.trim().split(/\s+/).filter(Boolean).map((l) => l.split(/=(.*)/s));
     if (pairs.some((p) => p.length < 2)) return toast("Write labels as key=value", null, true);
     const r = await ask(`${node ? "node" : "member"}-add`, { name: name.value.trim(), ...(node ? { labels: Object.fromEntries(pairs) } : {}) });
-    fill(body, h("p", {}, "This is shown once, and is good once, for 15 minutes."), h("ol", { class: "todo" }, node ? [h("li", {}, "Run this on the new machine, as root:", command(`kermanich-node join ${r.token}`)), h("li", {}, "It prints its key. Come back to this page: the machine appears under “wants to join”. Compare the key there, and let it in.")]
-      : [h("li", {}, "On a machine that is a member already, write the keys into a file, and carry it over:", command("kermanich member kit member.kit")), h("li", {}, "On the new machine, as root, with its own address:", command(`kermanich setup --address <its address> --kit member.kit --member ${r.token}`)), h("li", {}, "Delete the file. Whoever has it and a disk reads every secret."), h("li", {}, "The new member catches up first. Two that have caught up begin to vote together.")]),
+    fill(body, h("p", {}, "This is shown once, and is good once, for 15 minutes."), h("ol", { class: "todo" }, node ? [h("li", {}, "Run this on the new machine. It installs everything and then shows a code:", command(`sudo kermanich setup --join ${r.token}`)), h("li", {}, "Come back to this page: the machine appears under “wants to join”. Type its code there.")]
+      : [h("li", {}, "Run this on the new machine. It installs everything and then shows a code:", command(`sudo kermanich setup --join ${r.token}`)), h("li", {}, "Type that code on a machine that is a member already. The new one gets its keys then:", command(`sudo kermanich member accept ${name.value.trim()} <the code>`)), h("li", {}, "The new member catches up first. Two that have caught up begin to vote together.")]),
       h("div", { class: "buttons" }, h("button", { on: { click: () => d.close() } }, "I have it")));
     again();
   }, { class: "main" });

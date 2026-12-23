@@ -30,6 +30,9 @@ async fn run() -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
         Err(e) => return Err(format!("cannot read {name}: {e}")),
     };
+    for name in &config.unknown {
+        eprintln!("ui: {name}. It does nothing");
+    }
     let listen = config.listen;
     let login = path("KERMANICH_UI_RUN", "/run/kermanich-ui").join("login.sock");
     let client = path("KERMANICH_RUN", "/run/kermanich").join("client.sock");

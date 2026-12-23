@@ -473,6 +473,27 @@ async fn commit(w: &World, token: &str, mut b: Json, direct: bool) -> (u16, Json
 }
 const FILE: &str = "packages/shop/shop.yaml";
 
+/// Another number in the package would be the same for every target.
+#[tokio::test]
+async fn a_parameter_is_not_written_over() {
+    let (w, head, token) = repository("parameter", true).await;
+    let head_of = "parameters: {copies: {type: number, default: 3}}\n";
+    let shop = PACKAGE.replace("copies: 3", "copies: \"{copies}\"");
+    let target = "target: 01k9x3m7q2v8r4t6w0y1z5abcd\ninstallation: home\nnamespace: /shop\npackages: [{from: packages/shop}]\n";
+    let files = json!({FILE: shop, "packages/shop/package.yaml": head_of, "targets/dev/target.yaml": target});
+    let mut q = body(&w, &head, files);
+    q["label"] = "Service/shop".into();
+    let (code, f) = w.ask("form", &token, q.clone()).await;
+    assert_eq!((code, &f["spec"]["copies"]), (200, &json!(3)), "{f}");
+    assert_eq!(f["places"]["spec.copies"][2], ", copies set in packages/shop/package.yaml:1");
+    (q["path"], q["value"]) = (json!(["spec", "copies"]), json!(5));
+    let (code, e) = w.ask("edit", &token, q.clone()).await;
+    assert!(code >= 400 && e.to_string().contains("the parameter `copies` of packages/shop"), "{e}");
+    q["own"] = true.into();
+    let (code, e) = w.ask("edit", &token, q).await;
+    assert!(code == 200 && e["file"].as_str().unwrap().starts_with("targets/dev/"), "{e}");
+}
+
 #[tokio::test]
 async fn a_field_becomes_a_commit() {
     let (w, head, token) = repository("commit", true).await;

@@ -9,7 +9,7 @@ export function alarm(a, ...buttons) {
   return h("li", { class: `card ${kind === "off" ? "" : kind}` },
     h("div", {}, sign(kind, a.ended ? "over" : a.urgent ? "urgent" : null, !a.ended && !a.urgent), h("b", {}, ticks(a.text)), h("span", { class: "dim right" }, when(a.since))),
     !a.ended && a.away ? h("p", { class: "dim" }, "Not seen any more since ", at(a.away), ". It is over when that lasts five minutes.") : null,
-    a.ended ? null : h("p", { class: "next" }, h("b", {}, "Next: "), ticks(a.next)),
+    a.ended ? null : h("p", { class: "next" }, h("b", {}, "Next: "), ticks(a.next), a.docs ? [" ", h("a", { href: a.docs, target: "_blank", rel: "noopener noreferrer" }, "More about this alert")] : null),
     buttons.length ? h("div", { class: "buttons" }, buttons) : null);
 }
 const WAY = { webhook: "webhook", mail: "e-mail", alive: "is called as long as the core works" };

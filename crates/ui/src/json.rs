@@ -132,7 +132,7 @@ fn kind_of(f: &Field, depth: u32) -> Json {
     match f.shape() {
         _ if depth == 0 => json!({"is": "any"}),
         Type::Number => json!({"is": "number"}),
-        Type::Any | Type::Shared(_) => json!({"is": "any"}),
+        Type::Any | Type::Shared(_) | Type::Either(_) => json!({"is": "any"}),
         Type::Bool => json!({"is": "bool"}),
         Type::Int { min, max } => json!({"is": "int", "min": min, "max": max}),
         Type::Text { max } => json!({"is": "text", "max": max}),
