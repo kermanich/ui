@@ -253,7 +253,7 @@ fn cloud(s: &CloudStatus) -> Json {
     let account = |a: &kermanich_proto::cloud::AccountUse| {
         json!({"place": a.place.to_string(), "cloud": a.place.cloud, "account": a.place.account,
             "region": a.place.region, "folder": a.folder, "manage": a.manage, "correct": a.correct,
-            "objects": a.objects, "oldestLook": a.oldest_look})
+            "objects": a.objects, "oldestLook": a.oldest_look, "missing": a.missing})
     };
     let budget = |b: &kermanich_proto::cloud::BudgetUse| {
         json!({"place": b.place.to_string(), "api": b.api, "rate": b.rate_milli, "calls": b.calls,

@@ -263,6 +263,7 @@ fn cloud() -> CloudStatus {
         objects: 41,
         oldest_look: n - 4 * MIN,
         kinds: Default::default(),
+        missing: vec![X.into()],
     };
     let drift = |path: &str, correctable| Drift {
         path: path.into(),
