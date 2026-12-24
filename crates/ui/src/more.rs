@@ -196,7 +196,8 @@ async fn answer(c: &Console, s: &Session, q: Request) -> Result<Json, No> {
             .map(|m| {
                 // Their numbers have 64 bits, more than a browser can count.
                 json!({"name": m.name, "id": m.id.to_string(), "address": m.address, "leads": m.leads,
-                    "votes": m.votes, "applied": m.applied.map(|a| a.0), "ago": m.applied.map(|a| a.1)})
+                    "votes": m.votes, "applied": m.applied.map(|a| a.0), "ago": m.applied.map(|a| a.1),
+                    "secrets": m.secrets.map(|s| s.to_string())})
             })
             .collect()),
         Reply::Why(l) => {

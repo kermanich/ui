@@ -676,6 +676,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-rustls",
+ "zeroize",
 ]
 
 [[package]]
@@ -686,6 +687,7 @@ dependencies = [
  "fastrand",
  "jiff",
  "kermanich-acme",
+ "kermanich-dns",
  "kermanich-file",
  "kermanich-github",
  "kermanich-model",
@@ -698,6 +700,15 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "kermanich-dns"
+version = "0.1.0"
+dependencies = [
+ "kermanich-proto",
+ "ring",
+ "tokio",
 ]
 
 [[package]]

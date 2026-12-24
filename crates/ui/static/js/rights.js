@@ -2,7 +2,7 @@
 import { ask } from "./api.js";
 import { toast } from "./dom.js";
 
-const ORDER = ["viewer", "developer", "operator", "owner"];
+const ORDER = ["viewer", "tester", "developer", "operator", "owner"];
 let mine = null; // null: not known, so nothing is switched off
 /** Called after signing in, and again when the installation changes. */
 export async function learn() {
